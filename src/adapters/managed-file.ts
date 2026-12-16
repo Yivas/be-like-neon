@@ -15,14 +15,15 @@ import {
   findManagedBlock,
   removeManagedBlock,
 } from "../core/compose.ts";
-import { assertModeAllowed, loadPreset } from "../core/presets.ts";
-import { createStateStore, type InstallRecord } from "../core/state.ts";
+import { loadPreset } from "../core/presets.ts";
 import type { AdapterDeps } from "./deps.ts";
 import {
   canonicalBlockSha256,
+  createTargetAccess,
   deleteFileIfExists,
-  findOwnedRecord,
+  ownerNames,
   readTextIfExists,
+  type TargetAccess,
   writeTextFile,
 } from "./shared.ts";
 
@@ -34,10 +35,6 @@ export interface ManagedFileAdapterConfig {
   detect: (options: DetectOptions) => boolean;
   resolveInstallTarget: (options: AdapterOptions) => string;
   targetNote?: (target: string, options: AdapterOptions) => string | null;
-}
-
-function joinMessages(messages: readonly string[]): string | null {
-  return messages.length === 0 ? null : messages.join(". ");
 }
 
 function isCanonicalBlock(document: string, block: NonNullable<ReturnType<typeof findManagedBlock>>): boolean {
@@ -76,42 +73,40 @@ export function createManagedFileAdapter(
   config: ManagedFileAdapterConfig,
   deps: AdapterDeps,
 ): AdapterContract {
-  const store = createStateStore(deps.stateFile);
+  const { store, resolve, mutations } = createTargetAccess(config.id, deps, config.resolveInstallTarget);
 
-  const install = (options: ModeOptions): AdapterOperationResult => {
-    assertModeAllowed(options.mode, {
-      acceptExperimentalRisk: options.acceptExperimentalRisk,
-    });
+  const apply = (
+    options: ModeOptions,
+    { owned, record, owners, legacy, target, freshTarget }: TargetAccess,
+    switching: boolean,
+  ): AdapterOperationResult => {
     const preset = loadPreset(options.mode);
-    const owned = findOwnedRecord(store, config.id, options.scope);
-    const freshTarget = config.resolveInstallTarget(options);
-    const target = owned ? owned.target : freshTarget;
-    const existingRecord = store.get(target);
-    const previousState = owned ?? existingRecord;
+    if (switching && !owned && record && !legacy) {
+      throw new Error(
+        `Managed block at ${target} is owned by ${ownerNames(record.owners)}. Install this adapter first to share it.`,
+      );
+    }
     const existing = readTextIfExists(target);
-
-    if (existing !== undefined) {
-      const block = findManagedBlock(existing);
-      if (block && !existingRecord && !options.force && !isCanonicalBlock(existing, block)) {
-        throw new ComposeError(
-          `Found an untracked managed block at ${target}. Re-run with --force to replace it.`,
-        );
-      }
+    const block = existing === undefined ? undefined : findManagedBlock(existing);
+    if (switching && !block) {
+      throw new Error(`be-like-neon is not installed for ${config.displayName} (${options.scope}).`);
+    }
+    if (existing !== undefined && block && !record && !options.force && !isCanonicalBlock(existing, block)) {
+      throw new ComposeError(
+        `Found an untracked managed block at ${target}. Re-run with --force to replace it.`,
+      );
     }
 
     const outcome = applyPreset(
       existing,
       preset,
-      previousState
-        ? { previousState, force: options.force }
-        : { force: options.force },
+      record ? { previousState: record, force: options.force } : { force: options.force },
     );
-    const owners = existingRecord
-      ? Array.from(new Set([...existingRecord.owners, config.id]))
-      : [config.id];
     const messages: string[] = [];
-    if (!owned && existingRecord && !existingRecord.owners.includes(config.id)) {
-      messages.push(`shares target with ${existingRecord.owners.join(", ")}`);
+    if (!owned && record && !legacy) {
+      messages.push(`shares target with ${ownerNames(record.owners)}`);
+    } else if (switching && owners.length > 1) {
+      messages.push(`applies to shared target owners ${ownerNames(owners)}`);
     }
     if (owned && target !== freshTarget) {
       messages.push(
@@ -122,215 +117,92 @@ export function createManagedFileAdapter(
     if (note) messages.push(note);
 
     if (!options.dryRun) {
-      if (outcome.changed || existing === undefined) {
-        writeTextFile(target, outcome.document);
-      }
-      const record: InstallRecord = {
-        target,
-        mode: preset.mode,
-        presetVersion: preset.version,
-        presetHash: preset.sha256,
-        scope: existingRecord?.scope ?? options.scope,
-        owners,
-        ...outcome.restore,
-        fileSha256: blockFingerprint(outcome.document),
-      };
-      store.set(record);
-    }
-
-    return {
-      adapterId: config.id,
-      changed: outcome.changed,
-      dryRun: options.dryRun,
-      target,
-      message: joinMessages(messages),
-    };
-  };
-
-  const switchMode = (options: ModeOptions): AdapterOperationResult => {
-    assertModeAllowed(options.mode, {
-      acceptExperimentalRisk: options.acceptExperimentalRisk,
-    });
-    const preset = loadPreset(options.mode);
-    const owned = findOwnedRecord(store, config.id, options.scope);
-    const target = owned?.target ?? config.resolveInstallTarget(options);
-    const existingRecord = store.get(target) ?? owned;
-    if (!owned && existingRecord && !existingRecord.owners.includes(config.id)) {
-      throw new Error(
-        `Managed block at ${target} is owned by ${existingRecord.owners.join(", ")}. Install this adapter first to share it.`,
-      );
-    }
-    const existing = readTextIfExists(target);
-    if (existing === undefined) {
-      throw new Error(`be-like-neon is not installed for ${config.displayName} (${options.scope}).`);
-    }
-    const block = findManagedBlock(existing);
-    if (!block) {
-      throw new Error(`be-like-neon is not installed for ${config.displayName} (${options.scope}).`);
-    }
-    if (!existingRecord && !options.force && !isCanonicalBlock(existing, block)) {
-      throw new ComposeError(
-        `Found an untracked managed block at ${target}. Re-run with --force to replace it.`,
-      );
-    }
-
-    const outcome = applyPreset(
-      existing,
-      preset,
-      existingRecord ? { previousState: existingRecord, force: options.force } : { force: options.force },
-    );
-    const owners = existingRecord ? existingRecord.owners : [config.id];
-    if (!options.dryRun) {
-      if (outcome.changed) writeTextFile(target, outcome.document);
       store.set({
         target,
         mode: preset.mode,
         presetVersion: preset.version,
         presetHash: preset.sha256,
-        scope: existingRecord?.scope ?? options.scope,
         owners,
         ...outcome.restore,
         fileSha256: blockFingerprint(outcome.document),
+      }, () => {
+        if (outcome.changed) writeTextFile(target, outcome.document);
       });
     }
-    const messages: string[] = [];
-    if (existingRecord && existingRecord.owners.length > 1) {
-      messages.push(`applies to shared target owners ${existingRecord.owners.join(", ")}`);
-    }
-    const note = config.targetNote?.(target, options);
-    if (note) messages.push(note);
 
     return {
       adapterId: config.id,
-      changed: outcome.changed,
+      changed: outcome.changed || !owned,
       dryRun: options.dryRun,
       target,
-      message: joinMessages(messages),
+      message: messages.length ? messages.join(". ") : null,
     };
   };
 
   const status = (options: AdapterOptions): AdapterStatus => {
-    const owned = findOwnedRecord(store, config.id, options.scope);
-    const freshTarget = config.resolveInstallTarget(options);
-    const target = owned?.target ?? freshTarget;
-    const record = store.get(target) ?? owned;
+    const { owned, target, freshTarget } = resolve(options);
+    if (!owned) return { ...baseStatus(config), ...EMPTY_STATUS };
     const existing = readTextIfExists(target);
-    if (existing === undefined) {
-      return { ...baseStatus(config), ...EMPTY_STATUS };
-    }
+    if (existing === undefined) return { ...baseStatus(config), ...EMPTY_STATUS };
     const block = findManagedBlock(existing);
-    if (!block) {
-      return { ...baseStatus(config), ...EMPTY_STATUS };
-    }
+    if (!block) return { ...baseStatus(config), ...EMPTY_STATUS };
     const currentBlockSha = blockFingerprint(existing.slice(block.start, block.end));
-    const detectedMode = block.mode ?? null;
-    const presetVersion =
-      record?.presetVersion ?? (detectedMode ? loadPreset(detectedMode).version : null);
-    const modified = record
-      ? currentBlockSha !== record.blockSha256 ||
-        blockFingerprint(existing) !== record.fileSha256
-      : block.mode === undefined || currentBlockSha !== canonicalBlockSha256(block.mode);
     return {
       ...baseStatus(config),
       installed: true,
-      mode: detectedMode,
-      presetVersion,
-      modified,
+      mode: block.mode ?? null,
+      presetVersion: owned.presetVersion,
+      modified: currentBlockSha !== owned.blockSha256 || blockFingerprint(existing) !== owned.fileSha256,
       target,
       blockSha256: currentBlockSha,
       effective: target === freshTarget,
     };
   };
 
-  const uninstall = (options: AdapterOptions): AdapterOperationResult => {
-    const owned = findOwnedRecord(store, config.id, options.scope);
-    if (owned) {
-      if (owned.owners.length > 1) {
-        const remaining = owned.owners.filter((owner) => owner !== config.id);
-        if (!options.dryRun) {
-          store.set({ ...owned, owners: remaining });
-        }
-        return {
-          adapterId: config.id,
-          changed: true,
-          dryRun: options.dryRun,
-          target: owned.target,
-          message: `kept managed block for remaining owners: ${remaining.join(", ")}`,
-        };
-      }
-
-      const target = owned.target;
-      const existing = readTextIfExists(target);
-      if (existing === undefined) {
-        if (!options.dryRun) store.delete(target);
-        return {
-          adapterId: config.id,
-          changed: false,
-          dryRun: options.dryRun,
-          target,
-          message: "target file not found, cleared state",
-        };
-      }
-      const block = findManagedBlock(existing);
-      if (!block) {
-        if (!options.dryRun) store.delete(target);
-        return {
-          adapterId: config.id,
-          changed: false,
-          dryRun: options.dryRun,
-          target,
-          message: "managed block not found, cleared state",
-        };
-      }
-      const outcome = removeManagedBlock(existing, owned, { force: options.force });
-      if (!options.dryRun) {
-        if (!owned.fileExisted && outcome.document.length === 0) {
-          deleteFileIfExists(target);
-        } else {
-          writeTextFile(target, outcome.document);
-        }
-        store.delete(target);
-      }
-      return {
-        adapterId: config.id,
-        changed: true,
-        dryRun: options.dryRun,
-        target,
-        message: outcome.exact ? null : "removed managed block preserving later user edits",
-      };
-    }
-
-    const target = config.resolveInstallTarget(options);
-    const recordAtTarget = store.get(target);
-    if (recordAtTarget && !recordAtTarget.owners.includes(config.id)) {
+  const uninstall = (
+    options: AdapterOptions,
+    { owned, record, legacy, remaining, target }: TargetAccess,
+  ): AdapterOperationResult => {
+    const result = { adapterId: config.id, dryRun: options.dryRun, target };
+    if (!owned && record && !legacy) {
       throw new Error(
-        `Managed block at ${target} is owned by ${recordAtTarget.owners.join(", ")}. Run uninstall for that adapter instead.`,
+        `Managed block at ${target} is owned by ${ownerNames(record.owners)}. Run uninstall for that adapter instead.`,
       );
     }
+    if (record && remaining.length) {
+      if (!options.dryRun) store.set({ ...record, owners: remaining });
+      return {
+        ...result,
+        changed: true,
+        message: `kept managed block for remaining owners: ${ownerNames(remaining)}`,
+      };
+    }
     const existing = readTextIfExists(target);
-    if (existing === undefined) {
-      return { adapterId: config.id, changed: false, dryRun: options.dryRun, target, message: null };
+    const block = existing === undefined ? undefined : findManagedBlock(existing);
+    if (existing === undefined || !block) {
+      if (record && !options.dryRun) store.delete(target);
+      const missing = existing === undefined ? "target file" : "managed block";
+      return { ...result, changed: false, message: record ? `${missing} not found, cleared state` : null };
     }
-    const block = findManagedBlock(existing);
-    if (!block) {
-      return { adapterId: config.id, changed: false, dryRun: options.dryRun, target, message: null };
-    }
-    if (!options.force && !isCanonicalBlock(existing, block)) {
+    if (!record && !options.force && !isCanonicalBlock(existing, block)) {
       throw new ComposeError(
         `Found an untracked managed block at ${target}. Re-run with --force to remove it.`,
       );
     }
-    const outcome = removeManagedBlock(existing, recordAtTarget, { force: options.force });
+    const outcome = removeManagedBlock(existing, record, { force: options.force });
     if (!options.dryRun) {
-      writeTextFile(target, outcome.document);
-      if (recordAtTarget) store.delete(target);
+      if (record && !record.fileExisted && outcome.document.length === 0) {
+        deleteFileIfExists(target);
+      } else {
+        writeTextFile(target, outcome.document);
+      }
+      if (record) store.delete(target);
     }
     return {
-      adapterId: config.id,
+      ...result,
       changed: true,
-      dryRun: options.dryRun,
-      target,
-      message: "removed untracked managed block, original file state unknown",
+      message: !record ? "removed untracked managed block, original file state unknown"
+        : outcome.exact ? null : "removed managed block preserving later user edits",
     };
   };
 
@@ -340,9 +212,7 @@ export function createManagedFileAdapter(
     priorityTier: config.priorityTier,
     priorityVerification: config.priorityVerification,
     detect: (options) => config.detect(options),
-    install,
-    switchMode,
+    ...mutations(apply, uninstall),
     status,
-    uninstall,
   };
 }

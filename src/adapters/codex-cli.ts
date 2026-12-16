@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { AdapterContract, AdapterOptions, DetectOptions, Scope } from "../core/adapter.ts";
 import { defaultAdapterDeps, type AdapterDeps } from "./deps.ts";
 import { createManagedFileAdapter } from "./managed-file.ts";
-import { pathExists } from "./shared.ts";
+import { assertWithinRoot, pathExists, readTextIfExists, scopeRoot } from "./shared.ts";
 
 interface ScopeOptions {
   scope: Scope;
@@ -24,16 +24,12 @@ function codexHome(options: ScopeOptions, deps: AdapterDeps): string {
   return path.join(deps.home, ".codex");
 }
 
-function resolveDirectoryTarget(directory: string): string {
-  const overrideFile = path.join(directory, "AGENTS.override.md");
-  if (pathExists(overrideFile)) return overrideFile;
-  return path.join(directory, "AGENTS.md");
-}
-
 function resolveTarget(options: ScopeOptions, deps: AdapterDeps): string {
-  const directory =
-    options.scope === "global" ? codexHome(options, deps) : projectRoot(options);
-  return resolveDirectoryTarget(directory);
+  const directory = options.scope === "global" ? codexHome(options, deps) : projectRoot(options);
+  const overrideFile = path.join(directory, "AGENTS.override.md");
+  assertWithinRoot(scopeRoot("codex", options, deps), overrideFile);
+  if (readTextIfExists(overrideFile)?.trim()) return overrideFile;
+  return path.join(directory, "AGENTS.md");
 }
 
 function detect(options: DetectOptions, deps: AdapterDeps): boolean {

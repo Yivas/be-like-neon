@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { AdapterContract, AdapterOptions, DetectOptions, Scope } from "../core/adapter.ts";
 import { renderManagedBlock } from "../core/compose.ts";
 import type { PresetDocument } from "../core/presets.ts";
-import { ARTIFACT_HEADER, createOwnedArtifactAdapter } from "./artifact.ts";
+import { ARTIFACT_HEADER, createOwnedArtifactAdapter, STRIP_EXISTING } from "./artifact.ts";
 import { defaultAdapterDeps, type AdapterDeps } from "./deps.ts";
 import { pathExists } from "./shared.ts";
 
@@ -54,12 +54,19 @@ export function renderOpenCodePlugin(preset: PresetDocument, scope: Scope): stri
     `// Mode: ${preset.mode}. Preset: ${preset.version}. Scope: ${scope}.`,
     `const BLOCK = ${blockLiteral};`,
     "",
+    STRIP_EXISTING,
+    "",
     "export default {",
     '  id: "be-like-neon",',
     "  async setup(ctx) {",
     '    await ctx.session.hook("context", (event) => {',
     "      if (!event || !Array.isArray(event.system)) return;",
-    '      const parts = event.system.filter((part) => !(part && typeof part.text === "string" && part.text.includes("<be_like_neon")));',
+    "      const parts = event.system.flatMap((part) => {",
+    '        if (!part || typeof part.text !== "string") return [part];',
+    "        const text = stripExisting(part.text);",
+    "        if (text === part.text) return [part];",
+    "        return text ? [{ ...part, text }] : [];",
+    "      });",
     '      parts.unshift({ type: "text", text: BLOCK });',
     "      event.system.splice(0, event.system.length, ...parts);",
     "    });",

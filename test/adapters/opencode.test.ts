@@ -74,6 +74,23 @@ test("opencode installs a T0 plugin that prepends the block to event.system", as
   assert.equal(system.length, 2);
   assert.equal(system.filter((part) => part.text?.includes("<be_like_neon")).length, 1);
 
+  const example = "```xml\n<be_like_neon>\nexample\n</be_like_neon>\n```\n";
+  const before = "Rule A\r\n";
+  const after = "  Rule B\r\n" + example + "Mention <be_like_neon> only";
+  const old = '<be_like_neon mode="safe" v="1">\r\nold\r\n</be_like_neon>\r\n';
+  const metadata = { type: "text", id: 8, provider: { cache: true } };
+  const mixed = [
+    { ...metadata, text: before + old + after },
+    { type: "text", text: old },
+    { type: "text", text: "<be_like_neon>\nIncomplete" },
+    { type: "other" },
+  ];
+  const expected = [system[0], { ...metadata, text: before + after }, mixed[2], mixed[3]];
+  handler({ system: mixed });
+  assert.deepEqual(mixed, expected);
+  handler({ system: mixed });
+  assert.deepEqual(mixed, expected);
+
   const status = await adapter.status(opts);
   assert.equal(status.installed, true);
   assert.equal(status.mode, "safe");

@@ -206,7 +206,7 @@ function createContext(
       createDefaultRegistry({
         home: runtime.homeDir ?? os.homedir(),
         env,
-        stateFile: runtime.stateFile ?? defaultStateFile(env),
+        stateFile: runtime.stateFile ?? defaultStateFile(env, runtime.homeDir),
       }),
     writeStdout,
     writeStderr,
@@ -322,8 +322,8 @@ async function runAdapterAction(
 
 async function handleInstall(context: RunContext): Promise<number> {
   const mode = context.parsed.mode ?? "safe";
-  const adapters = await selectAdapters(context);
   const options = await modeOptions(context, mode);
+  const adapters = await selectAdapters(context);
   return runAdapterAction(context, "install", adapters, (adapter) => adapter.install(options));
 }
 
@@ -332,8 +332,8 @@ async function handleSwitch(context: RunContext): Promise<number> {
   if (mode === undefined) {
     throw new CliUsageError("switch requires --mode <safe|experimental>.");
   }
-  const adapters = await selectAdapters(context);
   const options = await modeOptions(context, mode);
+  const adapters = await selectAdapters(context);
   return runAdapterAction(context, "switch", adapters, (adapter) => adapter.switchMode(options));
 }
 
@@ -376,7 +376,7 @@ async function handleDoctor(context: RunContext): Promise<number> {
   const nodeVersion = context.runtime.nodeVersion ?? process.version;
   const platform = context.runtime.platform ?? process.platform;
   const stateFile =
-    context.runtime.stateFile ?? defaultStateFile(context.runtime.env ?? process.env);
+    context.runtime.stateFile ?? defaultStateFile(context.runtime.env, context.runtime.homeDir);
   const adapters = context.registry.list();
 
   context.writeStdout("be-like-neon doctor\n");

@@ -1,20 +1,117 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Scope } from "../core/adapter.ts";
+import type { AdapterOperationResult, AdapterOptions, DetectOptions, ModeOptions } from "../core/adapter.ts";
 import { blockFingerprint, renderManagedBlock } from "../core/compose.ts";
-import { loadPreset, type Mode } from "../core/presets.ts";
-import type { InstallRecord, StateStore } from "../core/state.ts";
+import { assertModeAllowed, loadPreset, type Mode } from "../core/presets.ts";
+import { createStateStore, LEGACY_OWNER, type InstallOwner, type InstallRecord } from "../core/state.ts";
+import type { AdapterDeps } from "./deps.ts";
 
-export function findOwnedRecord(
-  store: StateStore,
+const GLOBAL_ROOT_ENV: Record<string, string> = {
+  "mistral-vibe": "VIBE_HOME",
+  "claude-code": "CLAUDE_CONFIG_DIR",
+  codex: "CODEX_HOME",
+  pi: "PI_CODING_AGENT_DIR",
+  opencode: "XDG_CONFIG_HOME",
+};
+
+export function scopeRoot(adapterId: string, options: DetectOptions, deps: AdapterDeps): string {
+  if (options.directory) return path.resolve(options.directory);
+  if (options.scope === "project") return process.cwd();
+  const key = GLOBAL_ROOT_ENV[adapterId];
+  const override = key && deps.env[key];
+  return path.resolve(override?.trim() ? override : deps.home);
+}
+
+// Resolve the closest existing component, including dangling links (which must fail closed).
+function realPathForCreation(target: string): string {
+  let current = target;
+  while (!fs.lstatSync(current, { throwIfNoEntry: false })) {
+    const parent = path.dirname(current);
+    if (parent === current) throw new Error(`Cannot resolve path ${target}.`);
+    current = parent;
+  }
+  return path.resolve(fs.realpathSync(current), path.relative(current, target));
+}
+
+function outside(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+}
+
+export function assertWithinRoot(root: string, target: string): void {
+  const realRoot = realPathForCreation(root);
+  if (outside(root, target) || outside(realRoot, realPathForCreation(path.dirname(target))) ||
+      outside(realRoot, realPathForCreation(target))) {
+    throw new Error(`Refusing target ${target} outside authorized root ${root}.`);
+  }
+}
+
+function sameOwner(left: InstallOwner, right: InstallOwner): boolean {
+  return left.adapterId === right.adapterId && left.scope === right.scope && left.root === right.root;
+}
+
+function findOwnedRecord(records: InstallRecord[], owner: InstallOwner): InstallRecord | undefined {
+  return records.find(record => record.owners.some(entry => sameOwner(entry, owner)));
+}
+
+export function ownerNames(owners: InstallOwner[]): string {
+  return owners.map(owner => `${owner.adapterId} (${owner.scope})`).join(", ");
+}
+
+export function createTargetAccess(
   adapterId: string,
-  scope: Scope,
-): InstallRecord | undefined {
-  const matches = store
-    .list()
-    .filter((record) => record.scope === scope && record.owners.includes(adapterId))
-    .sort((left, right) => left.target.localeCompare(right.target));
-  return matches[0];
+  deps: AdapterDeps,
+  resolveTarget: (options: AdapterOptions) => string,
+) {
+  const store = createStateStore(deps.stateFile);
+
+  function resolve(options: AdapterOptions) {
+    const root = scopeRoot(adapterId, options, deps);
+    const owner = { adapterId, scope: options.scope, root };
+    const records = store.list();
+    const owned = findOwnedRecord(records, owner);
+    const freshTarget = path.resolve(resolveTarget(options));
+    const target = owned?.target ?? freshTarget;
+    assertWithinRoot(root, target);
+    const record = owned ?? records.find(entry => entry.target === target);
+    const legacy = record?.owners.length === 1 && record.owners[0]?.adapterId === LEGACY_OWNER;
+    const previousOwners = legacy ? [] : record?.owners ?? [];
+    const owners = owned ? previousOwners : [...previousOwners, owner];
+    const remaining = previousOwners.filter(entry => !sameOwner(entry, owner));
+    return { owned, record, legacy, owners, remaining, freshTarget, target };
+  }
+
+  function mutate(options: AdapterOptions, action: (access: TargetAccess) => AdapterOperationResult) {
+    const run = () => action(resolve(options));
+    return options.dryRun ? run() : store.withLock(run);
+  }
+
+  function mutations(
+    apply: (options: ModeOptions, access: TargetAccess, switching: boolean) => AdapterOperationResult,
+    remove: (options: AdapterOptions, access: TargetAccess) => AdapterOperationResult,
+  ) {
+    function changeMode(options: ModeOptions, switching: boolean) {
+      assertModeAllowed(options.mode, { acceptExperimentalRisk: options.acceptExperimentalRisk });
+      return mutate(options, access => apply(options, access, switching));
+    }
+    return {
+      install: (options: ModeOptions) => changeMode(options, false),
+      switchMode: (options: ModeOptions) => changeMode(options, true),
+      uninstall: (options: AdapterOptions) => mutate(options, access => remove(options, access)),
+    };
+  }
+
+  return { store, resolve, mutations };
+}
+
+export interface TargetAccess {
+  owned: InstallRecord | undefined;
+  record: InstallRecord | undefined;
+  legacy: boolean;
+  owners: InstallOwner[];
+  remaining: InstallOwner[];
+  target: string;
+  freshTarget: string;
 }
 
 export function canonicalBlockSha256(mode: Mode): string {
@@ -41,13 +138,4 @@ export function deleteFileIfExists(filePath: string): void {
 
 export function pathExists(filePath: string): boolean {
   return fs.existsSync(filePath);
-}
-
-export function scopeBaseDirectory(
-  options: { scope: Scope; directory: string | undefined },
-  deps: { home: string },
-): string {
-  if (options.directory) return path.resolve(options.directory);
-  if (options.scope === "project") return process.cwd();
-  return deps.home;
 }

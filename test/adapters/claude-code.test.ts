@@ -79,6 +79,36 @@ test("claude-code project target respects CLAUDE.md, .claude/CLAUDE.md and AGENT
   assert.equal(rootResult.target, rootClaude);
 });
 
+test("claude-code prefers .claude/AGENTS.md and keeps inherited AGENTS rules active", async (t) => {
+  const { root, project, deps } = workspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createClaudeCodeAdapter(deps);
+  const opts = options(project, "project");
+  const agents = path.join(project, "AGENTS.md");
+  const dotAgents = path.join(project, ".claude", "AGENTS.md");
+  const inherited = path.join(root, "AGENTS.md");
+  fs.mkdirSync(path.dirname(dotAgents));
+  fs.writeFileSync(dotAgents, "Dot rules");
+  fs.writeFileSync(agents, "Local rules");
+  fs.writeFileSync(inherited, "Parent rules");
+  assert.equal((await adapter.install({ ...opts, dryRun: true })).target, dotAgents);
+  assert.equal((await adapter.install(opts)).target, dotAgents);
+  assert.equal(fs.readFileSync(agents, "utf8"), "Local rules");
+  await adapter.uninstall(opts);
+  assert.equal(fs.readFileSync(dotAgents, "utf8"), "Dot rules");
+  fs.unlinkSync(dotAgents);
+  fs.unlinkSync(agents);
+  assert.equal((await adapter.install({ ...opts, dryRun: true })).target, agents);
+  assert.equal(fs.existsSync(agents), false);
+  assert.equal((await adapter.install(opts)).target, agents);
+  assert.equal(fs.existsSync(path.join(project, "CLAUDE.md")), false);
+  await adapter.uninstall(opts);
+  assert.equal(fs.existsSync(agents), false);
+  assert.equal(fs.readFileSync(inherited, "utf8"), "Parent rules");
+  fs.writeFileSync(path.join(root, "CLAUDE.local.md"), "Parent memory");
+  assert.equal((await adapter.install({ ...opts, dryRun: true })).target, path.join(project, "CLAUDE.md"));
+});
+
 test("claude-code keeps the recorded target when a higher-priority file appears", async (t) => {
   const { root, project, deps } = workspace();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

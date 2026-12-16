@@ -6,13 +6,18 @@ import { isValidSeparator, type RestoreInfo } from "./compose.ts";
 import type { Scope } from "./adapter.ts";
 import { isMode, type Mode } from "./presets.ts";
 
+export interface InstallOwner {
+  adapterId: string;
+  scope: Scope;
+  root: string;
+}
+
 export interface InstallRecord extends RestoreInfo {
   target: string;
   mode: Mode;
   presetVersion: string;
   presetHash: string;
-  scope: Scope;
-  owners: string[];
+  owners: InstallOwner[];
   fileSha256: string;
 }
 
@@ -20,7 +25,8 @@ export interface StateStore {
   readonly filePath: string;
   get(target: string): InstallRecord | undefined;
   list(): InstallRecord[];
-  set(record: InstallRecord): void;
+  withLock<T>(operation: () => T): T;
+  set(record: InstallRecord, beforeWrite?: () => void): void;
   delete(target: string): void;
 }
 
@@ -46,6 +52,26 @@ function isScope(value: unknown): value is Scope {
   return value === "global" || value === "project";
 }
 
+function isHash(value: unknown): boolean {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function validOwners(owners: unknown): boolean {
+  if (!Array.isArray(owners) || owners.length === 0) return false;
+  const keys = new Set<string>();
+  for (const owner of owners) {
+    if (!owner || typeof owner !== "object") return false;
+    const { adapterId, scope, root } = owner as Partial<InstallOwner>;
+    if (typeof adapterId !== "string" || !adapterId || adapterId.trim() !== adapterId ||
+        !isScope(scope) || typeof root !== "string" || root.trim() !== root ||
+        path.resolve(root) !== root) return false;
+    const key = JSON.stringify([adapterId, scope, root]);
+    if (keys.has(key)) return false;
+    keys.add(key);
+  }
+  return true;
+}
+
 function isInstallRecord(value: unknown): value is InstallRecord {
   if (!value || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
@@ -55,18 +81,60 @@ function isInstallRecord(value: unknown): value is InstallRecord {
     isMode(record.mode) &&
     typeof record.presetVersion === "string" &&
     typeof record.presetHash === "string" &&
-    isScope(record.scope) &&
-    Array.isArray(owners) &&
-    owners.length > 0 &&
-    owners.every((owner) => typeof owner === "string" && owner.length > 0) &&
+    validOwners(owners) &&
     isEol(record.eol) &&
     typeof record.fileExisted === "boolean" &&
-    (record.originalSha256 === null || typeof record.originalSha256 === "string") &&
+    (record.originalSha256 === null || isHash(record.originalSha256)) &&
     isValidSeparator(record.addedPrefix, record.eol) &&
     isValidSeparator(record.addedSuffix, record.eol) &&
-    typeof record.blockSha256 === "string" &&
-    typeof record.fileSha256 === "string"
+    isHash(record.blockSha256) &&
+    isHash(record.fileSha256)
   );
+}
+
+// v1 predates adapters. Only an explicit operation at its exact target can claim it.
+export const LEGACY_OWNER = "legacy-v1";
+
+function legacyRoot(target: string, adapterId: string, scope: Scope): string {
+  const directory = path.dirname(target);
+  if (scope === "project") {
+    if (adapterId === "pi" || adapterId === "opencode") return path.resolve(directory, "../..");
+    if (adapterId === "claude-code" && path.basename(directory) === ".claude") return path.dirname(directory);
+    return directory;
+  }
+  if (adapterId === "pi") {
+    const agent = path.dirname(directory);
+    return agent.endsWith(path.join(".pi", "agent")) ? path.resolve(agent, "../..") : agent;
+  }
+  if (adapterId === "opencode") {
+    const config = path.resolve(directory, "../..");
+    return path.basename(config) === ".config" ? path.dirname(config) : config;
+  }
+  return [".vibe", ".codex", ".claude", ".gemini"].includes(path.basename(directory))
+    ? path.dirname(directory) : directory;
+}
+
+function upgradeRecord(value: unknown, version: number): unknown {
+  if (!value || typeof value !== "object") return value;
+  const { scope, addedLead, ...record } = value as Record<string, unknown>;
+  const target = record.target;
+  if (typeof target !== "string") return value;
+  if (version === 1) {
+    record.addedPrefix = addedLead;
+    record.addedSuffix = "";
+    // No whole-file digest was recorded in v1. Do not read arbitrary targets from state.
+    if (record.fileSha256 === undefined) record.fileSha256 = record.blockSha256;
+    if (record.owners === undefined) {
+      record.owners = [{ adapterId: LEGACY_OWNER, scope: "project", root: path.dirname(target) }];
+    }
+  }
+  // Early v2 records stored a single scope and adapter names only.
+  if (isScope(scope) && Array.isArray(record.owners) && record.owners.every(id => typeof id === "string")) {
+    record.owners = record.owners.map(adapterId => ({
+      adapterId, scope, root: legacyRoot(target, adapterId, scope),
+    }));
+  }
+  return record;
 }
 
 function parseStateFile(raw: string, filePath: string): StateFile {
@@ -83,7 +151,7 @@ function parseStateFile(raw: string, filePath: string): StateFile {
   }
 
   const file = parsed as Record<string, unknown>;
-  if (file.version !== STATE_FILE_VERSION) {
+  if (file.version !== 1 && file.version !== STATE_FILE_VERSION) {
     throw new StateError(
       `State file ${filePath} has unsupported version ${String(file.version)}.`,
     );
@@ -94,8 +162,9 @@ function parseStateFile(raw: string, filePath: string): StateFile {
   }
 
   const records: Record<string, InstallRecord> = {};
-  for (const [key, value] of Object.entries(file.records as Record<string, unknown>)) {
-    if (!isInstallRecord(value)) {
+  for (const [key, rawRecord] of Object.entries(file.records as Record<string, unknown>)) {
+    const value = upgradeRecord(rawRecord, file.version);
+    if (!isInstallRecord(value) || key !== value.target || path.resolve(key) !== key) {
       throw new StateError(`State file ${filePath} has an invalid record for ${key}.`);
     }
     records[key] = value;
@@ -151,7 +220,7 @@ function clearStaleLock(lockPath: string): void {
   }
 }
 
-function withStateLock(filePath: string, operation: () => void): void {
+function withStateLock<T>(filePath: string, operation: () => T): T {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const lockPath = `${filePath}.lock`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
@@ -174,7 +243,7 @@ function withStateLock(filePath: string, operation: () => void): void {
   }
   try {
     fs.writeFileSync(fd, String(process.pid));
-    operation();
+    return operation();
   } finally {
     fs.closeSync(fd);
     retryTransient(() => fs.unlinkSync(lockPath));
@@ -207,8 +276,23 @@ export function createStateStore(filePath: string): StateStore {
     }
   };
 
+  // Adapter mutations are synchronous. Nested set/delete reuse the outer lock.
+  let locked = false;
+  function withLock<T>(operation: () => T): T {
+    if (locked) return operation();
+    return withStateLock(resolvedPath, () => {
+      locked = true;
+      try {
+        return operation();
+      } finally {
+        locked = false;
+      }
+    });
+  }
+
   return {
     filePath: resolvedPath,
+    withLock,
     get(target) {
       const record = read().records[path.resolve(target)];
       return record ? { ...record } : undefined;
@@ -216,19 +300,20 @@ export function createStateStore(filePath: string): StateStore {
     list() {
       return Object.values(read().records).map((record) => ({ ...record }));
     },
-    set(record) {
+    set(record, beforeWrite) {
       if (!isInstallRecord(record)) {
         throw new StateError("Invalid install record.");
       }
-      withStateLock(resolvedPath, () => {
+      withLock(() => {
         const state = read();
         const target = path.resolve(record.target);
+        beforeWrite?.();
         state.records[target] = { ...record, target };
         write(state);
       });
     },
     delete(target) {
-      withStateLock(resolvedPath, () => {
+      withLock(() => {
         const state = read();
         const key = path.resolve(target);
         if (!(key in state.records)) return;
@@ -239,14 +324,14 @@ export function createStateStore(filePath: string): StateStore {
   };
 }
 
-export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
+export function defaultStateDir(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
   const override = env.BE_LIKE_NEON_STATE_DIR;
   if (typeof override === "string" && override.trim().length > 0) {
     return path.resolve(override);
   }
-  return path.join(os.homedir(), ".be-like-neon");
+  return path.join(home, ".be-like-neon");
 }
 
-export function defaultStateFile(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(defaultStateDir(env), "state.json");
+export function defaultStateFile(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  return path.join(defaultStateDir(env, home), "state.json");
 }

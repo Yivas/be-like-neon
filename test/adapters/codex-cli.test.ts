@@ -69,6 +69,37 @@ test("codex prefers an existing AGENTS.override.md", async (t) => {
   assert.equal(fs.existsSync(path.join(project, "AGENTS.md")), false);
 });
 
+test("codex ignores empty and whitespace-only overrides globally and in projects", async (t) => {
+  const { root, project, home, deps } = workspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createCodexAdapter(deps);
+  for (const opts of [options(home, "global"), options(project, "project")]) {
+    const dir = opts.scope === "global" ? path.join(home, ".codex") : project;
+    fs.mkdirSync(dir, { recursive: true });
+    const override = path.join(dir, "AGENTS.override.md");
+    const agents = path.join(dir, "AGENTS.md");
+    for (const text of ["", " \t\r\n", "Override rules"]) {
+      fs.writeFileSync(override, text);
+      fs.writeFileSync(agents, "Active rules");
+      const target = text.trim() ? override : agents;
+      assert.equal((await adapter.install(opts)).target, target);
+      assert.ok(fs.readFileSync(target, "utf8").startsWith("<be_like_neon"));
+      await adapter.uninstall(opts);
+      assert.equal(fs.readFileSync(agents, "utf8"), "Active rules");
+      assert.equal(fs.readFileSync(override, "utf8"), text);
+    }
+    fs.unlinkSync(agents);
+    fs.writeFileSync(override, " ");
+    assert.equal((await adapter.install(opts)).target, agents);
+    fs.writeFileSync(override, "New override");
+    assert.equal((await adapter.status(opts)).effective, false);
+    assert.equal((await adapter.switchMode({ ...opts, mode: "experimental" })).target, agents);
+    await adapter.uninstall(opts);
+    assert.equal(fs.existsSync(agents), false);
+    assert.equal(fs.readFileSync(override, "utf8"), "New override");
+  }
+});
+
 test("codex honours CODEX_HOME and detects config directories", async (t) => {
   const { root, home } = workspace();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

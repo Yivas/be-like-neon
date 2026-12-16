@@ -32,8 +32,8 @@ Placement tiers describe how early the block reaches the model:
 | Adapter id | Harness | Default targets | Tier |
 | :--- | :--- | :--- | :--- |
 | `mistral-vibe` | Mistral Vibe | `~/.vibe/AGENTS.md` or `$VIBE_HOME/AGENTS.md`, project `AGENTS.md` | T1 |
-| `claude-code` | Claude Code | `~/.claude/CLAUDE.md` or `$CLAUDE_CONFIG_DIR/CLAUDE.md`, project `CLAUDE.md` or `.claude/CLAUDE.md`, existing `AGENTS.md` when Claude reads it | T1 |
-| `codex` | Codex CLI | `$CODEX_HOME/AGENTS.override.md` when it exists, otherwise `$CODEX_HOME/AGENTS.md`, same rule at project root | T1 |
+| `claude-code` | Claude Code | `~/.claude/CLAUDE.md` or `$CLAUDE_CONFIG_DIR/CLAUDE.md`, project `CLAUDE.md` or `.claude/CLAUDE.md`, `.claude/AGENTS.md` or project `AGENTS.md` for local or inherited AGENTS rules without Claude memory | T1 |
+| `codex` | Codex CLI | `$CODEX_HOME/AGENTS.override.md` when it contains non-whitespace text, otherwise `$CODEX_HOME/AGENTS.md`, same rule at project root | T1 |
 | `opencode` | OpenCode | generated plugin at `~/.config/opencode/plugins/be-like-neon.js` or project `.opencode/plugins/be-like-neon.js` | T0 |
 | `gemini-cli` | Gemini CLI and Antigravity | `~/.gemini/GEMINI.md` and project `GEMINI.md` | T1 |
 | `pi` | Pi | generated extension at `<agent-dir>/extensions/be-like-neon.js` or project `.pi/extensions/be-like-neon.js` | T0 |
@@ -83,7 +83,7 @@ For `--scope global`, `--directory` overrides the home root used for path resolu
 ## Safety and limitations
 
 - State is stored locally in `~/.be-like-neon/state.json`. Set `BE_LIKE_NEON_STATE_DIR` to use another location.
-- Shared target files track all adapters that own the managed block. Uninstalling one owner keeps the block while another owner still needs it.
+- Shared target files track each owner by adapter, scope and resolved root. Uninstalling one owner keeps the block while another owner still needs it.
 - Editing the managed block by hand marks it as modified and requires `--force` to overwrite or remove. User edits outside the block are preserved.
 - The Pi extension and OpenCode plugin are owned generated files. The adapters refuse to overwrite or delete unrelated files with the same name.
 - Existing Pi or OpenCode extension ordering can place another extension before this block. Provider preambles are outside the harness control surface.

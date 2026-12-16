@@ -75,7 +75,7 @@ function readLineAt(text: string, index: number): LineInfo | undefined {
 }
 
 function* scanLines(text: string): Generator<LineInfo> {
-  let index = text.startsWith("\uFEFF") ? 1 : 0;
+  let index = canonicalInsertionIndex(text);
   while (index < text.length) {
     const line = readLineAt(text, index);
     if (!line) return;
@@ -215,12 +215,8 @@ function insertAtCanonicalTop(
     !prefixSlice.endsWith("\n")
       ? eol
       : "";
-  const afterSlot = base.slice(slot);
-  const addedSuffix =
-    afterSlot.length === 0 || /^(\r\n|\n)/.test(afterSlot) ? "" : eol;
-  const document =
-    prefixSlice + addedPrefix + renderedBlock + addedSuffix + afterSlot;
-  return { document, addedPrefix, addedSuffix };
+  const document = prefixSlice + addedPrefix + renderedBlock + base.slice(slot);
+  return { document, addedPrefix, addedSuffix: "" };
 }
 
 function detachManagedBlock(
@@ -240,18 +236,6 @@ function detachManagedBlock(
     }
     if (suffix.length > 0 && after.startsWith(suffix)) {
       after = after.slice(suffix.length);
-    }
-  } else if (block.start === canonicalInsertionIndex(document)) {
-    if (after.startsWith("\r\n")) {
-      after = after.slice(2);
-    } else if (after.startsWith("\n")) {
-      after = after.slice(1);
-    }
-  } else if (block.end === document.length) {
-    if (before.endsWith("\r\n")) {
-      before = before.slice(0, -2);
-    } else if (before.endsWith("\n")) {
-      before = before.slice(0, -1);
     }
   }
 

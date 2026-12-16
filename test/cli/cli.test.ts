@@ -21,7 +21,7 @@ import {
   removeManagedBlock,
 } from "../../src/core/compose.ts";
 import { assertModeAllowed, EXPERIMENTAL_WARNING, loadPreset } from "../../src/core/presets.ts";
-import { createRegistry, type AdapterRegistry } from "../../src/core/registry.ts";
+import { createDefaultRegistry, createRegistry, type AdapterRegistry } from "../../src/core/registry.ts";
 import { createStateStore } from "../../src/core/state.ts";
 
 interface FakeCall {
@@ -61,8 +61,7 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
           mode: preset.mode,
           presetVersion: preset.version,
           presetHash: preset.sha256,
-          scope: options.scope,
-          owners: ["fake"],
+          owners: [{ adapterId: "fake", scope: options.scope, root: path.dirname(target) }],
           fileSha256: blockFingerprint(outcome.document),
           ...outcome.restore,
         });
@@ -90,8 +89,7 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
           mode: preset.mode,
           presetVersion: preset.version,
           presetHash: preset.sha256,
-          scope: options.scope,
-          owners: ["fake"],
+          owners: [{ adapterId: "fake", scope: options.scope, root: path.dirname(target) }],
           fileSha256: blockFingerprint(outcome.document),
           ...outcome.restore,
         });
@@ -209,6 +207,60 @@ function withTempDir(run: (dir: string) => Promise<void>): () => Promise<void> {
     }
   };
 }
+
+test("experimental gate runs before detection even with an empty home", withTempDir(async dir => {
+  for (const action of ["install", "switch"]) {
+    let error = "";
+    const code = await runCli([action, "--mode", "experimental"], {
+      homeDir: dir, env: {}, interactive: false, writeStderr: text => { error += text; },
+    });
+    assert.equal(code, 1);
+    assert.match(error, /Refusing experimental mode/);
+    assert.deepEqual(fs.readdirSync(dir), []);
+  }
+}));
+
+test("doctor, CLI and default registry use the injected home for state", withTempDir(async home => {
+  assert.notEqual(home, os.homedir());
+  const state = path.join(home, ".be-like-neon", "state.json");
+  let output = "";
+  const runtime = { homeDir: home, env: {}, writeStdout: (text: string) => { output += text; } };
+  assert.equal(await runCli(["doctor"], runtime), 0);
+  assert.ok(output.includes(`state: ${state}\n`));
+  assert.equal(await runCli(["install", "--harness", "codex", "--dry-run"], runtime), 0);
+  assert.deepEqual(fs.readdirSync(home), []);
+  assert.equal(await runCli(["install", "--harness", "codex"], runtime), 0);
+  const target = path.join(home, ".codex", "AGENTS.md");
+  assert.equal(createStateStore(state).get(target)?.owners[0]?.root, home);
+  const codex = createDefaultRegistry({ home, env: {} }).get("codex");
+  assert.ok(codex);
+  const status = await codex.status({ scope: "global", directory: undefined, dryRun: false, force: false });
+  assert.equal(status.installed, true);
+  assert.equal(status.target, target);
+}));
+
+test("shared AGENTS status and bulk uninstall select only current owners", withTempDir(async dir => {
+  const target = path.join(dir, "AGENTS.md");
+  fs.writeFileSync(target, "Original rules");
+  const run = async (...args: string[]) => {
+    const registry = createDefaultRegistry({ home: dir, env: {} });
+    const capture = createRuntime(registry, dir);
+    assert.equal(await runCli([...args, "--scope", "project"], capture.runtime), 0, capture.stderr());
+    return capture.stdout();
+  };
+  await run("install", "--harness", "codex");
+  assert.match(await run("status"), /mistral-vibe: not installed/);
+  assert.match(await run("install", "--harness", "mistral-vibe"), /mistral-vibe: changed/);
+  assert.match(await run("status"), /mistral-vibe: installed/);
+  await run("uninstall", "--harness", "codex");
+  assert.match(await run("status"), /codex: not installed/);
+  assert.ok(findManagedBlock(fs.readFileSync(target, "utf8")));
+  const output = await run("uninstall");
+  assert.match(output, /uninstall mistral-vibe: changed/);
+  assert.doesNotMatch(output, /uninstall codex/);
+  assert.equal(fs.readFileSync(target, "utf8"), "Original rules");
+  assert.match(await run("uninstall"), /Nothing to uninstall/);
+}));
 
 test("symlinked CLI runs help, export and experimental refusal", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-link-"));

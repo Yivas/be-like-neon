@@ -69,6 +69,14 @@ test("pi installs a T0 extension that prepends the block before Pi's system prom
   assert.ok(replaced.systemPrompt.startsWith(`<be_like_neon mode="safe" v="1">`));
   assert.equal(replaced.systemPrompt.split("<be_like_neon").length - 1, 1);
 
+  const fenced = "   ~~~~xml\n<be_like_neon>\nexample\n</be_like_neon>\n   ~~~~\n";
+  const original = "\n   Keep indentation\n" + fenced + "Mention <be_like_neon> inline\n";
+  const old = '<be_like_neon mode="safe" v="1">\r\nold\r\n</be_like_neon>\r\n';
+  const once = handler({ systemPrompt: old + original }) as { systemPrompt: string };
+  const block = (handler({}) as { systemPrompt: string }).systemPrompt;
+  assert.equal(once.systemPrompt, block + original);
+  assert.deepEqual(handler(once), once);
+
   await adapter.switchMode({ ...opts, mode: "experimental" });
   const switchedSource = fs.readFileSync(target, "utf-8");
   assert.match(switchedSource, /Mode: experimental\./);

@@ -55,15 +55,18 @@ function resolveProjectTarget(options: ScopeOptions, deps: AdapterDeps): string 
   const dotClaude = path.join(project, ".claude", "CLAUDE.md");
   if (pathExists(dotClaude)) return dotClaude;
   const localClaude = path.join(project, "CLAUDE.local.md");
+  if (pathExists(localClaude) || hasClaudeMemoryInAncestors(project, deps)) return rootClaude;
+  const dotAgents = path.join(project, ".claude", "AGENTS.md");
+  if (pathExists(dotAgents)) return dotAgents;
   const agentsFile = path.join(project, "AGENTS.md");
-  if (
-    !pathExists(localClaude) &&
-    !hasClaudeMemoryInAncestors(project, deps) &&
-    pathExists(agentsFile)
-  ) {
-    return agentsFile;
+  let current = project;
+  for (;;) {
+    if (pathExists(path.join(current, "AGENTS.md")) ||
+        pathExists(path.join(current, ".claude", "AGENTS.md"))) return agentsFile;
+    const parent = path.dirname(current);
+    if (parent === current) return rootClaude;
+    current = parent;
   }
-  return rootClaude;
 }
 
 function resolveTarget(options: ScopeOptions, deps: AdapterDeps): string {

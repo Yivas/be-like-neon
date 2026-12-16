@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { AdapterContract, AdapterOptions, DetectOptions, Scope } from "../core/adapter.ts";
 import { renderManagedBlock } from "../core/compose.ts";
 import type { PresetDocument } from "../core/presets.ts";
-import { ARTIFACT_HEADER, createOwnedArtifactAdapter } from "./artifact.ts";
+import { ARTIFACT_HEADER, createOwnedArtifactAdapter, STRIP_EXISTING } from "./artifact.ts";
 import { defaultAdapterDeps, type AdapterDeps } from "./deps.ts";
 import { pathExists } from "./shared.ts";
 
@@ -49,15 +49,13 @@ export function renderPiExtension(preset: PresetDocument, scope: Scope): string 
     `// Mode: ${preset.mode}. Preset: ${preset.version}. Scope: ${scope}.`,
     `const BLOCK = ${blockLiteral};`,
     "",
-    "function stripExisting(text) {",
-    '  return text.replace(/<be_like_neon\\b[\\s\\S]*?<\\/be_like_neon>\\s*/g, "");',
-    "}",
+    STRIP_EXISTING,
     "",
     "export default function beLikeNeon(pi) {",
     '  pi.on("before_agent_start", (event) => {',
     '    const upstream = event && typeof event.systemPrompt === "string" ? event.systemPrompt : "";',
     "    const rest = stripExisting(upstream);",
-    '    return { systemPrompt: rest ? BLOCK + "\\n" + rest : BLOCK };',
+    "    return { systemPrompt: BLOCK + rest };",
     "  });",
     "}",
     "",

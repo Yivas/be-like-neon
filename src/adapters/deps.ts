@@ -12,6 +12,6 @@ export function defaultAdapterDeps(overrides: Partial<AdapterDeps> = {}): Adapte
   return {
     home: overrides.home ?? os.homedir(),
     env,
-    stateFile: overrides.stateFile ?? defaultStateFile(env),
+    stateFile: overrides.stateFile ?? defaultStateFile(env, overrides.home),
   };
 }

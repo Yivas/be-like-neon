@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import type { AdapterContract, ModeOptions } from "../../src/core/adapter.ts";
-import { PresetError } from "../../src/core/presets.ts";
+import { blockFingerprint, removeManagedBlock, renderManagedBlock, sha256Text } from "../../src/core/compose.ts";
+import { loadPreset, PresetError } from "../../src/core/presets.ts";
 import { createStateStore } from "../../src/core/state.ts";
-import { ARTIFACT_HEADER } from "../../src/adapters/artifact.ts";
+import { ARTIFACT_HEADER, parseManagedArtifact } from "../../src/adapters/artifact.ts";
 import { createClaudeCodeAdapter } from "../../src/adapters/claude-code.ts";
 import { createCodexAdapter } from "../../src/adapters/codex-cli.ts";
 import { createGeminiCliAdapter } from "../../src/adapters/gemini-cli.ts";
@@ -123,7 +126,235 @@ test("detection recognizes harness-specific markers and stays false on empty hom
   }
 });
 
+test("owners on the same target are independent across scopes, including the same adapter", async t => {
+  const { root, home, deps } = makeWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = path.join(home, ".codex");
+  fs.mkdirSync(project);
+  const target = path.join(project, "AGENTS.md");
+  fs.writeFileSync(target, "User rules");
+  const global = options(home, "global");
+  const local = options(project, "project");
+  const adapter = createCodexAdapter(deps);
+  const store = createStateStore(deps.stateFile);
+  await adapter.install(global);
+  assert.equal((await adapter.status(local)).installed, false);
+  assert.throws(() => adapter.switchMode(local), /owned by/);
+  assert.equal((await adapter.install(local)).changed, true);
+  assert.equal((await adapter.install(local)).changed, false);
+  const owners = [
+    { adapterId: "codex", scope: "global", root: home },
+    { adapterId: "codex", scope: "project", root: project },
+  ];
+  assert.deepEqual(store.get(target)?.owners, owners);
+  await adapter.uninstall(global);
+  assert.deepEqual(store.get(target)?.owners, owners.slice(1));
+  assert.equal((await adapter.status(global)).installed, false);
+  assert.equal((await adapter.status(local)).installed, true);
+  assert.ok(fs.readFileSync(target, "utf8").startsWith("<be_like_neon"));
+  await adapter.uninstall(local);
+  assert.equal(fs.readFileSync(target, "utf8"), "User rules");
+  assert.deepEqual(store.list(), []);
+});
+
+test("concurrent processes retain both owners of a shared target until the last uninstall", async t => {
+  const { root, project, deps } = makeWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = path.join(project, "AGENTS.md");
+  fs.writeFileSync(target, "Original rules");
+  const opts = options(project, "project");
+  const store = createStateStore(deps.stateFile);
+  const script = `
+    const { createBuiltInAdapters } = await import(process.argv[1]);
+    const { existsSync, writeFileSync } = await import('node:fs');
+    const adapter = createBuiltInAdapters(JSON.parse(process.argv[2])).find(a => a.id === process.argv[3]);
+    const options = JSON.parse(process.argv[4]);
+    // Both processes must finish module loading before either starts the install.
+    writeFileSync(adapter.id + '.ready', '');
+    const deadline = Date.now() + 10000;
+    while (!existsSync('codex.ready') || !existsSync('mistral-vibe.ready')) {
+      if (Date.now() > deadline) throw new Error('Second installer not ready');
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    const result = await adapter.install(options);
+    console.log(result.changed);
+  `;
+  const moduleUrl = new URL("../../src/adapters/index.ts", import.meta.url).href;
+  const ids = ["codex", "mistral-vibe"];
+  const children = await Promise.all(ids.map(id => promisify(execFile)(process.execPath, [
+    "--input-type=module", "-e", script, moduleUrl, JSON.stringify(deps), id, JSON.stringify(opts),
+  ], { cwd: root })));
+  for (const child of children) assert.equal(child.stdout.trim(), "true");
+  assert.deepEqual(store.get(target)?.owners.map(owner => owner.adapterId).sort(), ids);
+  const installed = renderManagedBlock(loadPreset("safe")) + "Original rules";
+  assert.equal(fs.readFileSync(target, "utf8"), installed);
+  await createCodexAdapter(deps).uninstall(opts);
+  assert.equal(fs.readFileSync(target, "utf8"), installed);
+  assert.deepEqual(store.get(target)?.owners, [{ adapterId: "mistral-vibe", scope: "project", root: project }]);
+  await createMistralVibeAdapter(deps).uninstall(opts);
+  assert.equal(fs.readFileSync(target, "utf8"), "Original rules");
+  assert.deepEqual(store.list(), []);
+});
+
+test("v1 appended blocks migrate once and restore the original trailing newline exactly", async t => {
+  const { root, project, deps } = makeWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = path.join(project, "AGENTS.md");
+  const adapter = createCodexAdapter(deps);
+  const opts = options(project, "project");
+  const store = createStateStore(deps.stateFile);
+  const preset = loadPreset("safe");
+  for (const eol of ["\n", "\r\n"] as const) {
+    const block = renderManagedBlock(preset, eol);
+    for (const original of ["User rules", "User rules" + eol]) {
+      const addedLead = original.endsWith(eol) ? eol : eol + eol;
+      const legacy = original + addedLead + block;
+      const record = {
+        target, mode: preset.mode, presetVersion: preset.version, presetHash: preset.sha256,
+        addedLead, eol, fileExisted: true, originalSha256: sha256Text(original), blockSha256: blockFingerprint(block),
+      };
+      const raw = JSON.stringify({ version: 1, records: { [target]: record } });
+      fs.writeFileSync(target, legacy);
+      fs.writeFileSync(deps.stateFile, raw);
+      assert.equal(removeManagedBlock(legacy, store.get(target)).exact, true);
+      await adapter.uninstall(opts);
+      assert.equal(fs.readFileSync(target, "utf8"), original);
+      fs.writeFileSync(target, legacy);
+      fs.writeFileSync(deps.stateFile, raw);
+      assert.equal((await adapter.install(opts)).changed, true);
+      const migrated = fs.readFileSync(target, "utf8");
+      const expectedEol = original.includes("\r\n") ? "\r\n" : "\n";
+      assert.equal(migrated, renderManagedBlock(preset, expectedEol) + original);
+      assert.equal(JSON.parse(fs.readFileSync(deps.stateFile, "utf8")).version, 2);
+      assert.equal((await adapter.install(opts)).changed, false);
+      assert.equal(fs.readFileSync(target, "utf8"), migrated);
+      assert.equal(removeManagedBlock(migrated, store.get(target)).exact, true);
+      assert.equal((await adapter.uninstall(opts)).message, null);
+      assert.equal(fs.readFileSync(target, "utf8"), original);
+    }
+  }
+});
+
+test("security-regression: a project rule file symlink cannot write outside the root", t => {
+  const { root, project, home, deps } = makeWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const external = path.join(home, "rules.md");
+  const target = path.join(project, "AGENTS.md");
+  fs.writeFileSync(external, "External rules");
+  try {
+    fs.symlinkSync(external, target, "file");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code && ["EPERM", "EACCES", "ENOSYS", "ENOTSUP"].includes(code)) {
+      t.skip(`Cannot create a file link: ${code}`);
+      return;
+    }
+    throw error;
+  }
+  const adapter = createCodexAdapter(deps);
+  const opts = options(project, "project");
+  assert.throws(() => adapter.install({ ...opts, force: true }), /outside authorized root/);
+  assert.throws(() => adapter.uninstall({ ...opts, force: true }), /outside authorized root/);
+  assert.equal(fs.readFileSync(external, "utf8"), "External rules");
+  assert.equal(fs.lstatSync(target).isSymbolicLink(), true);
+  assert.equal(fs.existsSync(deps.stateFile), false);
+});
+
 for (const harness of HARNESSES) {
+  test(`${harness.id} isolates two project roots and two global home roots`, async t => {
+    const { root, home, project, deps } = makeWorkspace();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const adapter = harness.create(deps);
+    for (const scope of ["project", "global"] as const) {
+      const a = options(scope === "project" ? project : home, scope);
+      const b = options(path.join(root, `other-${scope}`), scope);
+      const { target } = await adapter.install(a);
+      assert.ok(target);
+      const original = fs.readFileSync(target, "utf8");
+      assert.equal((await adapter.status(b)).installed, false);
+      assert.throws(() => adapter.switchMode({ ...b, mode: "experimental" }), /not installed/);
+      assert.equal((await adapter.uninstall(b)).changed, false);
+      assert.equal(fs.readFileSync(target, "utf8"), original);
+      assert.notEqual((await adapter.install(b)).target, target);
+      await adapter.switchMode({ ...b, mode: "experimental" });
+      assert.equal((await adapter.status(a)).mode, "safe");
+      await adapter.uninstall(b);
+      assert.equal(fs.readFileSync(target, "utf8"), original);
+      await adapter.uninstall(a);
+    }
+  });
+
+  test(`security-regression: ${harness.id} rejects a linked directory outside its home`, async t => {
+    const { root, home, project, deps } = makeWorkspace();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const adapter = harness.create(deps);
+    const opts = options(home, "global");
+    const { target } = await adapter.install(opts);
+    assert.ok(target);
+    const prefix = path.relative(home, target).split(path.sep)[0];
+    assert.ok(prefix);
+    const linked = path.join(home, prefix);
+    const outside = path.join(project, prefix);
+    fs.renameSync(linked, outside);
+    try {
+      fs.symlinkSync(outside, linked, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code && ["EPERM", "EACCES", "ENOSYS", "ENOTSUP"].includes(code)) {
+        t.skip(`Cannot create a directory link: ${code}`);
+        return;
+      }
+      throw error;
+    }
+    const external = path.join(outside, path.relative(linked, target));
+    const original = fs.readFileSync(external, "utf8");
+    const state = fs.readFileSync(deps.stateFile, "utf8");
+    assert.throws(() => adapter.switchMode({ ...opts, mode: "experimental" }), /outside authorized root/);
+    assert.throws(() => adapter.uninstall({ ...opts, force: true }), /outside authorized root/);
+    assert.equal(fs.readFileSync(external, "utf8"), original);
+    fs.unlinkSync(external);
+    assert.throws(() => adapter.install(opts), /outside authorized root/);
+    assert.equal(fs.existsSync(external), false);
+    if (harness.id === "pi") {
+      assert.throws(() => adapter.install(options(home, "project")), /outside authorized root/);
+      assert.equal(fs.existsSync(path.join(outside, "extensions")), false);
+    }
+    assert.equal(fs.readFileSync(deps.stateFile, "utf8"), state);
+  });
+
+  if (harness.artifact) {
+    test(`security-regression: ${harness.id} never treats header examples as owned, even with force`, async t => {
+      const { root, project, deps } = makeWorkspace();
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      const adapter = harness.create(deps);
+      const opts = { ...options(project, "project"), force: true };
+      const { target } = await adapter.install(opts);
+      assert.ok(target);
+      const generated = fs.readFileSync(target, "utf8");
+      const foreign = "export default function userCode() {}\n";
+      for (const text of [
+        `${ARTIFACT_HEADER} (example only)\n${foreign}`,
+        `${ARTIFACT_HEADER}\n${foreign}`,
+        generated.replace(ARTIFACT_HEADER, ARTIFACT_HEADER + " (example only)"),
+        generated.replace("Mode: safe", "Mode: example"),
+        generated.replace(/^const BLOCK = .*;$/m, 'const BLOCK = "invalid\\q";'),
+      ]) {
+        fs.writeFileSync(target, text);
+        assert.equal(parseManagedArtifact(text).managed, false);
+        assert.throws(() => adapter.install(opts), /unmanaged/);
+        assert.throws(() => adapter.switchMode(opts), /unmanaged/);
+        assert.throws(() => adapter.uninstall(opts), /Refusing to delete/);
+        assert.equal(fs.readFileSync(target, "utf8"), text);
+      }
+      fs.unlinkSync(deps.stateFile);
+      const example = `${ARTIFACT_HEADER} (example only)\n${foreign}`;
+      fs.writeFileSync(target, example);
+      assert.throws(() => adapter.install(opts), /unmanaged/);
+      assert.equal((await adapter.uninstall(opts)).changed, false);
+      assert.equal(fs.readFileSync(target, "utf8"), example);
+    });
+  }
+
   test(`contract: ${harness.id} installs, is idempotent, switches, dry-runs and uninstalls`, async () => {
     const { root, project, deps } = makeWorkspace();
     try {
