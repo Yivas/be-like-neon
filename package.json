@@ -1,0 +1,38 @@
+{
+  "name": "be-like-neon",
+  "version": "0.1.0",
+  "description": "Harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit safe and experimental modes.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "be-like-neon": "dist/cli/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "presets",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}
