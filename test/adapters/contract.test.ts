@@ -540,9 +540,15 @@ for (const harness of HARNESSES) {
 test("unrelated inaccessible records do not break other projects", async () => {
   const { root, deps } = makeWorkspace();
   try {
+    const realA = path.join(root, "real-a");
     const projectA = path.join(root, "project-a");
     const projectB = path.join(root, "project-b");
-    fs.mkdirSync(projectA, { recursive: true });
+    fs.mkdirSync(realA, { recursive: true });
+    fs.symlinkSync(
+      realA,
+      projectA,
+      process.platform === "win32" ? "junction" : "dir",
+    );
     fs.mkdirSync(projectB, { recursive: true });
     const codex = createCodexAdapter(deps);
     const vibe = createMistralVibeAdapter(deps);
@@ -551,7 +557,7 @@ test("unrelated inaccessible records do not break other projects", async () => {
     const installedA = await codex.install(optionsA);
     assert.ok(installedA.target);
     await vibe.install(optionsB);
-    fs.rmSync(projectA, { recursive: true, force: true });
+    fs.rmSync(realA, { recursive: true, force: true });
 
     const statusB = await vibe.status(optionsB);
     assert.equal(statusB.installed, true);

@@ -25,6 +25,14 @@ function claudeConfigDir(options: ScopeOptions, deps: AdapterDeps): string {
   return path.join(deps.home, ".claude");
 }
 
+function safeOsHomedir(): string | undefined {
+  try {
+    return os.homedir();
+  } catch {
+    return undefined;
+  }
+}
+
 function hasClaudeMemory(directory: string, deps: AdapterDeps): boolean {
   if (pathExists(path.join(directory, "CLAUDE.md")) || pathExists(path.join(directory, "CLAUDE.local.md"))) {
     return true;
@@ -32,7 +40,8 @@ function hasClaudeMemory(directory: string, deps: AdapterDeps): boolean {
   const dotClaude = path.join(directory, ".claude");
   if (!pathExists(path.join(dotClaude, "CLAUDE.md"))) return false;
   const config = claudeConfigDir({ scope: "global", directory: undefined }, deps);
-  if (!path.relative(config, dotClaude) || !path.relative(os.homedir(), directory)) return false;
+  const envHome = safeOsHomedir();
+  if (!path.relative(config, dotClaude) || (envHome !== undefined && !path.relative(envHome, directory))) return false;
   // TEMP can still be under the OS profile when HOME/USERPROFILE is overridden.
   try {
     return path.relative(os.userInfo().homedir, directory) !== "";
