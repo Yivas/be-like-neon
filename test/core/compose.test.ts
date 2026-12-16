@@ -12,6 +12,7 @@ import {
   findManagedBlock,
   removeManagedBlock,
   renderManagedBlock,
+  type RestoreInfo,
 } from "../../src/core/compose.ts";
 import { loadPreset } from "../../src/core/presets.ts";
 import { createStateStore, defaultStateFile, StateError, type InstallRecord } from "../../src/core/state.ts";
@@ -19,7 +20,20 @@ import { createStateStore, defaultStateFile, StateError, type InstallRecord } fr
 const safe = loadPreset("safe");
 const experimental = loadPreset("experimental");
 
-test("appends a managed block to a new document and reports restore metadata", () => {
+function recordFor(target: string, restore: RestoreInfo): InstallRecord {
+  return {
+    target,
+    mode: safe.mode,
+    presetVersion: safe.version,
+    presetHash: safe.sha256,
+    scope: "project",
+    owners: ["test"],
+    fileSha256: blockFingerprint(""),
+    ...restore,
+  };
+}
+
+test("prepends a managed block to a new document and reports restore metadata", () => {
   const outcome = applyPreset(undefined, safe);
   assert.equal(outcome.changed, true);
   assert.ok(outcome.document.startsWith(`<be_like_neon mode="safe" v="1">\n`));
@@ -27,13 +41,15 @@ test("appends a managed block to a new document and reports restore metadata", (
 
   const block = findManagedBlock(outcome.document);
   assert.ok(block);
+  assert.equal(block.start, 0);
   assert.equal(block.mode, "safe");
   assert.equal(block.version, "1");
   assert.match(block.body, /explicit approval/i);
 
   assert.equal(outcome.restore.fileExisted, false);
   assert.equal(outcome.restore.originalSha256, null);
-  assert.equal(outcome.restore.addedLead, "");
+  assert.equal(outcome.restore.addedPrefix, "");
+  assert.equal(outcome.restore.addedSuffix, "");
 });
 
 test("applying the same preset twice is byte-for-byte idempotent", () => {
@@ -45,22 +61,38 @@ test("applying the same preset twice is byte-for-byte idempotent", () => {
   assert.equal(second.document, first.document);
   assert.equal(third.document, first.document);
   assert.equal(second.changed, false);
+  assert.equal(third.changed, false);
   assert.equal(first.document.split("<be_like_neon").length - 1, 1);
 });
 
-test("preserves prior user content byte for byte when appending", () => {
+test("prepends the block at the top while preserving prior user content byte for byte", () => {
   const original = "User intro\nline 2";
+  const outcome = applyPreset(original, safe);
+  const block = findManagedBlock(outcome.document);
+  assert.ok(block);
+  assert.equal(block.start, 0);
+  assert.equal(outcome.restore.addedSuffix, "\n");
+  assert.equal(outcome.document.slice(block.end), `\n${original}`);
+  assert.equal(removeManagedBlock(outcome.document, outcome.restore).document, original);
+});
 
-  for (const [name, input, expectedPrefix] of [
-    ["without trailing newline", original, `${original}\n\n`],
-    ["with trailing newline", `${original}\n`, `${original}\n\n`],
-  ] as const) {
-    const outcome = applyPreset(input, safe);
-    const block = findManagedBlock(outcome.document);
-    assert.ok(block, name);
-    assert.equal(outcome.document.slice(0, block.start), expectedPrefix, name);
-    assert.equal(outcome.document.slice(block.end), "", name);
-  }
+test("keeps leading YAML frontmatter before the managed block", () => {
+  const original = "---\ntitle: Rules\n---\nBody text\n";
+  const installed = applyPreset(original, safe);
+  assert.ok(
+    installed.document.startsWith(
+      `---\ntitle: Rules\n---\n<be_like_neon mode="safe" v="1">\n`,
+    ),
+  );
+  assert.ok(installed.document.endsWith("\nBody text\n"));
+  const removal = removeManagedBlock(installed.document, installed.restore);
+  assert.equal(removal.exact, true);
+  assert.equal(removal.document, original);
+  assert.equal(
+    applyPreset(installed.document, experimental, { previousState: installed.restore }).restore
+      .addedPrefix,
+    "",
+  );
 });
 
 test("ignores managed markers inside Markdown fences", () => {
@@ -75,7 +107,9 @@ test("ignores managed markers inside Markdown fences", () => {
     assert.equal(findManagedBlock(original), undefined);
     assert.equal(removeManagedBlock(original).document, original);
     const installed = applyPreset(original, safe);
-    assert.equal(installed.document, original + "\n" + renderManagedBlock(safe));
+    const bom = original.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const body = bom ? original.slice(1) : original;
+    assert.equal(installed.document, `${bom}${renderManagedBlock(safe)}\n${body}`);
     const removal = removeManagedBlock(installed.document, installed.restore);
     assert.equal(removal.document, original);
     assert.equal(removal.exact, true);
@@ -86,9 +120,20 @@ test("keeps an initial BOM outside managed block offsets", () => {
   const original = "\uFEFF" + renderManagedBlock(safe);
   const switched = applyPreset(original, experimental);
   assert.equal(switched.block.start, 1);
-  assert.equal(switched.block.end, switched.document.length);
   assert.equal(switched.document, "\uFEFF" + renderManagedBlock(experimental));
   assert.equal(removeManagedBlock(switched.document, switched.restore).document, "\uFEFF");
+});
+
+test("migrates an appended legacy block to the top without duplicating it", () => {
+  const original = "User rules\n";
+  const legacy = `${original}\n${renderManagedBlock(safe)}`;
+  const migrated = applyPreset(legacy, experimental);
+  assert.equal(migrated.document.split("<be_like_neon").length - 1, 1);
+  assert.ok(migrated.document.startsWith(`<be_like_neon mode="experimental" v="1">\n`));
+  assert.ok(migrated.document.endsWith(original));
+  const removal = removeManagedBlock(migrated.document, migrated.restore);
+  assert.equal(removal.document, original);
+  assert.equal(removal.exact, true);
 });
 
 test("restore excludes install metadata across persisted mode switches", (t) => {
@@ -101,13 +146,21 @@ test("restore excludes install metadata across persisted mode switches", (t) => 
     const previousState = store.get(target);
     const outcome = applyPreset(document, preset, previousState ? { previousState } : {});
     assert.deepEqual(Object.keys(outcome.restore).sort(), [
-      "addedLead", "blockSha256", "eol", "fileExisted", "originalSha256",
+      "addedPrefix",
+      "addedSuffix",
+      "blockSha256",
+      "eol",
+      "fileExisted",
+      "originalSha256",
     ]);
     store.set({
       target,
       mode: preset.mode,
       presetVersion: preset.version,
       presetHash: preset.sha256,
+      scope: "project",
+      owners: ["test"],
+      fileSha256: blockFingerprint(outcome.document),
       ...outcome.restore,
     });
     const record = store.get(target);
@@ -118,7 +171,7 @@ test("restore excludes install metadata across persisted mode switches", (t) => 
   }
 });
 
-test("switching modes replaces the managed block and returns to the same document", () => {
+test("switching modes replaces the managed block at the top", () => {
   const original = "Keep my rules.\n";
   const installed = applyPreset(original, safe);
   const switched = applyPreset(installed.document, experimental, {
@@ -127,10 +180,7 @@ test("switching modes replaces the managed block and returns to the same documen
 
   assert.ok(switched.document.includes(`mode="experimental"`));
   assert.ok(!switched.document.includes(`mode="safe"`));
-  assert.equal(
-    switched.document.slice(0, findManagedBlock(switched.document)?.start),
-    original + "\n",
-  );
+  assert.ok(switched.document.endsWith(original));
 
   const back = applyPreset(switched.document, safe, { previousState: switched.restore });
   assert.equal(back.document, installed.document);
@@ -155,13 +205,14 @@ test("uninstall removes only complete separators after EOL conversion", () => {
   const converted = installed.document.replaceAll("\n", "\r\n");
   assert.equal(removeManagedBlock(converted, installed.restore).document, "Keep\r\n");
   const switched = applyPreset(converted, experimental, { previousState: installed.restore });
-  assert.equal(switched.restore.addedLead, "\r\n");
+  assert.equal(switched.restore.addedSuffix, "\r\n");
   assert.equal(removeManagedBlock(switched.document, switched.restore).document, "Keep\r\n");
 });
 
-test("uninstall preserves a line boundary before appended user text", () => {
-  const installed = applyPreset("Keep", safe);
-  const removal = removeManagedBlock(installed.document + "Next\n", installed.restore);
+test("uninstall preserves user content appended after install", () => {
+  const installed = applyPreset("Keep\n", safe);
+  const edited = `${installed.document}Next\n`;
+  const removal = removeManagedBlock(edited, installed.restore);
   assert.equal(removal.document, "Keep\nNext\n");
   assert.equal(removal.exact, false);
 });
@@ -172,18 +223,28 @@ test("invalid recorded separators cannot erase user rules", (t) => {
   const store = createStateStore(path.join(dir, "state.json"));
   const target = path.join(dir, "rules.md");
   const installed = applyPreset("User rules\n", safe);
-  for (const addedLead of ["User rules\n\n", "\r\n", "\n\n\n"]) {
-    const record = {
-      target, mode: safe.mode, presetVersion: safe.version, presetHash: safe.sha256,
-      ...installed.restore, addedLead,
+  for (const bad of ["User rules\n\n", "\r\n", "\n\n\n"]) {
+    const record: InstallRecord = {
+      target,
+      mode: safe.mode,
+      presetVersion: safe.version,
+      presetHash: safe.sha256,
+      scope: "project",
+      owners: ["test"],
+      fileSha256: blockFingerprint(installed.document),
+      ...installed.restore,
+      addedPrefix: bad,
     };
     assert.throws(() => store.set(record), StateError);
     assert.equal(fs.existsSync(store.filePath), false);
     for (const document of [installed.document, "User rules\n"]) {
       assert.throws(() => removeManagedBlock(document, record), ComposeError);
-      assert.throws(() => applyPreset(document, experimental, { previousState: record }), ComposeError);
+      assert.throws(
+        () => applyPreset(document, experimental, { previousState: record }),
+        ComposeError,
+      );
     }
-    fs.writeFileSync(store.filePath, JSON.stringify({ version: 1, records: { [target]: record } }));
+    fs.writeFileSync(store.filePath, JSON.stringify({ version: 2, records: { [target]: record } }));
     assert.throws(() => store.get(target), StateError);
     fs.unlinkSync(store.filePath);
   }
@@ -198,7 +259,7 @@ test("uninstall without local state uses deterministic removal", () => {
 
   const withoutNewline = applyPreset("no trailing newline", safe);
   const removedWithoutNewline = removeManagedBlock(withoutNewline.document);
-  assert.equal(removedWithoutNewline.document, "no trailing newline\n");
+  assert.equal(removedWithoutNewline.document, "no trailing newline");
 });
 
 test("refuses to remove or overwrite a manually edited block without force", () => {
@@ -242,8 +303,7 @@ test("rejects ambiguous or unmatched managed block markers", () => {
     (error: unknown) => error instanceof ComposeError && /Ambiguous/.test(error.message),
   );
 
-  const reversed =
-    "</be_like_neon>\n<be_like_neon mode=\"safe\" v=\"1\">\n";
+  const reversed = "</be_like_neon>\n<be_like_neon mode=\"safe\" v=\"1\">\n";
   assert.throws(
     () => findManagedBlock(reversed),
     (error: unknown) => error instanceof ComposeError && /Unmatched/.test(error.message),
@@ -253,8 +313,9 @@ test("rejects ambiguous or unmatched managed block markers", () => {
 test("preserves CRLF line endings across install, switch and uninstall", () => {
   const original = "# rules\r\nkeep\r\n";
   const installed = applyPreset(original, safe);
-  assert.ok(installed.document.includes(`\r\n<be_like_neon mode="safe" v="1">\r\n`));
+  assert.ok(installed.document.startsWith(`<be_like_neon mode="safe" v="1">\r\n`));
   assert.ok(installed.document.includes("\r\n</be_like_neon>\r\n"));
+  assert.ok(installed.document.endsWith(`\r\n${original}`));
   assert.equal(installed.document.replace(/\r\n/g, "").includes("\n"), false);
 
   const switched = applyPreset(installed.document, experimental, {
@@ -275,9 +336,15 @@ test("state store recovers a stale lock and retains 60 concurrent writes", async
   fs.writeFileSync(lock, "");
   fs.utimesSync(lock, new Date(0), new Date(0));
   const moduleUrl = new URL("../../src/core/state.ts", import.meta.url).href;
+  const outcome = applyPreset(undefined, safe);
   const metadata = JSON.stringify({
-    mode: safe.mode, presetVersion: safe.version, presetHash: safe.sha256,
-    ...applyPreset(undefined, safe).restore,
+    mode: safe.mode,
+    presetVersion: safe.version,
+    presetHash: safe.sha256,
+    scope: "project",
+    owners: ["concurrent"],
+    fileSha256: blockFingerprint(outcome.document),
+    ...outcome.restore,
   });
   const script = `
     const { createStateStore } = await import(process.argv[1]);
@@ -307,13 +374,8 @@ test("state store persists install records and detects corrupt state", () => {
     const store = createStateStore(stateFile);
     const target = path.join(tempDir, "AGENTS.md");
     const outcome = applyPreset("# rules\n", safe);
-    const record: InstallRecord = {
-      target,
-      mode: safe.mode,
-      presetVersion: safe.version,
-      presetHash: safe.sha256,
-      ...outcome.restore,
-    };
+    const record = recordFor(target, outcome.restore);
+    record.fileSha256 = blockFingerprint(outcome.document);
 
     store.set(record);
     const reopened = createStateStore(stateFile);

@@ -2,6 +2,10 @@ import type { Mode } from "./presets.ts";
 
 export type Scope = "global" | "project";
 
+export type PriorityTier = "T0" | "T1" | "T2";
+
+export type PriorityVerification = "live-verified" | "fixture-tested" | "unverified";
+
 export interface DetectOptions {
   scope: Scope;
   directory: string | undefined;
@@ -33,11 +37,17 @@ export interface AdapterStatus {
   presetVersion: string | null;
   modified: boolean;
   target: string | null;
+  blockSha256: string | null;
+  effective: boolean;
+  priorityTier: PriorityTier;
+  priorityVerification: PriorityVerification;
 }
 
 export interface AdapterContract {
   readonly id: string;
   readonly displayName: string;
+  readonly priorityTier: PriorityTier;
+  readonly priorityVerification: PriorityVerification;
   detect(options: DetectOptions): boolean | Promise<boolean>;
   install(options: ModeOptions): AdapterOperationResult | Promise<AdapterOperationResult>;
   switchMode(options: ModeOptions): AdapterOperationResult | Promise<AdapterOperationResult>;

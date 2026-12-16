@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { test } from "node:test";
+import type { ModeOptions } from "../../src/core/adapter.ts";
+import { createClaudeCodeAdapter } from "../../src/adapters/claude-code.ts";
+import { defaultAdapterDeps } from "../../src/adapters/deps.ts";
+
+function workspace() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-claude-"));
+  const home = path.join(root, "home");
+  const project = path.join(root, "project");
+  fs.mkdirSync(home, { recursive: true });
+  fs.mkdirSync(project, { recursive: true });
+  const deps = defaultAdapterDeps({ home, env: {}, stateFile: path.join(root, "state.json") });
+  return { root, home, project, deps };
+}
+
+function options(directory: string, scope: "global" | "project"): ModeOptions {
+  return {
+    scope,
+    directory,
+    dryRun: false,
+    force: false,
+    mode: "safe",
+    acceptExperimentalRisk: true,
+  };
+}
+
+test("claude-code global target is ~/.claude/CLAUDE.md with the block first", async (t) => {
+  const { root, home, deps } = workspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createClaudeCodeAdapter(deps);
+  assert.equal(adapter.priorityTier, "T1");
+  const target = path.join(home, ".claude", "CLAUDE.md");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, "# My Claude rules\n", "utf-8");
+  const globalOptions = options(home, "global");
+  const result = await adapter.install(globalOptions);
+  assert.equal(result.target, target);
+  const content = fs.readFileSync(target, "utf-8");
+  assert.ok(content.startsWith(`<be_like_neon mode="safe" v="1">`));
+  assert.ok(content.endsWith("# My Claude rules\n"));
+  const removed = await adapter.uninstall(globalOptions);
+  assert.equal(removed.changed, true);
+  assert.equal(fs.readFileSync(target, "utf-8"), "# My Claude rules\n");
+});
+
+test("claude-code project target respects CLAUDE.md, .claude/CLAUDE.md and AGENTS.md fallback", async (t) => {
+  const { root, project, deps } = workspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createClaudeCodeAdapter(deps);
+  const projectOptions = options(project, "project");
+
+  const agentsFile = path.join(project, "AGENTS.md");
+  fs.writeFileSync(agentsFile, "# Agents rules\n", "utf-8");
+  const agentsResult = await adapter.install(projectOptions);
+  assert.equal(agentsResult.target, agentsFile);
+  await adapter.uninstall(projectOptions);
+
+  const localFile = path.join(project, "CLAUDE.local.md");
+  fs.writeFileSync(localFile, "local\n", "utf-8");
+  const localResult = await adapter.install(projectOptions);
+  assert.equal(localResult.target, path.join(project, "CLAUDE.md"));
+  await adapter.uninstall(projectOptions);
+  fs.unlinkSync(localFile);
+
+  const dotClaude = path.join(project, ".claude", "CLAUDE.md");
+  fs.mkdirSync(path.dirname(dotClaude), { recursive: true });
+  fs.writeFileSync(dotClaude, "# dot claude\n", "utf-8");
+  const dotResult = await adapter.install(projectOptions);
+  assert.equal(dotResult.target, dotClaude);
+  await adapter.uninstall(projectOptions);
+
+  const rootClaude = path.join(project, "CLAUDE.md");
+  fs.writeFileSync(rootClaude, "# root claude\n", "utf-8");
+  const rootResult = await adapter.install(projectOptions);
+  assert.equal(rootResult.target, rootClaude);
+});
+
+test("claude-code keeps the recorded target when a higher-priority file appears", async (t) => {
+  const { root, project, deps } = workspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createClaudeCodeAdapter(deps);
+  const projectOptions = options(project, "project");
+  const agentsFile = path.join(project, "AGENTS.md");
+  fs.writeFileSync(agentsFile, "agents\n", "utf-8");
+  const installed = await adapter.install(projectOptions);
+  assert.equal(installed.target, agentsFile);
+
+  fs.writeFileSync(path.join(project, "CLAUDE.md"), "claude\n", "utf-8");
+  const status = await adapter.status(projectOptions);
+  assert.equal(status.installed, true);
+  assert.equal(status.target, agentsFile);
+  assert.equal(status.effective, false);
+
+  const switched = await adapter.switchMode({ ...projectOptions, mode: "experimental" });
+  assert.equal(switched.target, agentsFile);
+  assert.ok(fs.readFileSync(agentsFile, "utf-8").startsWith(`<be_like_neon mode="experimental" v="1">`));
+
+  await adapter.uninstall(projectOptions);
+  assert.equal(fs.readFileSync(agentsFile, "utf-8"), "agents\n");
+});

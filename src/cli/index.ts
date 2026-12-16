@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -31,6 +32,8 @@ export interface CliRuntime {
   nodeVersion?: string;
   platform?: string;
   stateFile?: string;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface ParsedArguments {
@@ -68,7 +71,7 @@ Options:
   --mode <safe|experimental>   Mode to apply (install defaults to safe)
   --harness <id>               Target a specific harness adapter
   --scope <global|project>     Configuration scope (default: global)
-  --directory <path>           Base directory for the selected scope
+  --directory <path>           Base directory for the scope (project root or home root for global)
   --dry-run                    Preview changes without writing
   --accept-experimental-risk   Required opt-in flag for experimental mode
   --force                      Overwrite or remove manually edited blocks
@@ -194,14 +197,28 @@ function createContext(
   writeStdout: (text: string) => void,
   writeStderr: (text: string) => void,
 ): RunContext {
+  const env = runtime.env ?? process.env;
   return {
     runtime,
     parsed,
-    registry: runtime.registry ?? createDefaultRegistry(),
+    registry:
+      runtime.registry ??
+      createDefaultRegistry({
+        home: runtime.homeDir ?? os.homedir(),
+        env,
+        stateFile: runtime.stateFile ?? defaultStateFile(env),
+      }),
     writeStdout,
     writeStderr,
     cwd: runtime.cwd ?? process.cwd(),
   };
+}
+
+function scopeDirectory(context: RunContext): string | undefined {
+  if (context.parsed.directory) {
+    return path.resolve(context.cwd, context.parsed.directory);
+  }
+  return context.parsed.scope === "project" ? context.cwd : undefined;
 }
 
 function availableIds(registry: AdapterRegistry): string {
@@ -242,7 +259,7 @@ async function selectAdapters(context: RunContext): Promise<AdapterContract[]> {
   for (const adapter of all) {
     const isDetected = await adapter.detect({
       scope: context.parsed.scope,
-      directory: context.parsed.directory,
+      directory: scopeDirectory(context),
     });
     if (isDetected) detected.push(adapter);
   }
@@ -258,7 +275,7 @@ async function selectAdapters(context: RunContext): Promise<AdapterContract[]> {
 function adapterOptions(context: RunContext): AdapterOptions {
   return {
     scope: context.parsed.scope,
-    directory: context.parsed.directory,
+    directory: scopeDirectory(context),
     dryRun: context.parsed.dryRun,
     force: context.parsed.force,
   };
@@ -305,8 +322,8 @@ async function runAdapterAction(
 
 async function handleInstall(context: RunContext): Promise<number> {
   const mode = context.parsed.mode ?? "safe";
-  const options = await modeOptions(context, mode);
   const adapters = await selectAdapters(context);
+  const options = await modeOptions(context, mode);
   return runAdapterAction(context, "install", adapters, (adapter) => adapter.install(options));
 }
 
@@ -315,8 +332,8 @@ async function handleSwitch(context: RunContext): Promise<number> {
   if (mode === undefined) {
     throw new CliUsageError("switch requires --mode <safe|experimental>.");
   }
-  const options = await modeOptions(context, mode);
   const adapters = await selectAdapters(context);
+  const options = await modeOptions(context, mode);
   return runAdapterAction(context, "switch", adapters, (adapter) => adapter.switchMode(options));
 }
 
@@ -343,12 +360,13 @@ async function handleStatus(context: RunContext): Promise<number> {
   for (const adapter of adapters) {
     const status = await adapter.status(options);
     const target = status.target ? ` target=${status.target}` : "";
+    const tier = `tier=${status.priorityTier} priority=${status.priorityVerification}`;
     if (!status.installed) {
-      context.writeStdout(`${status.id}: not installed${target}\n`);
+      context.writeStdout(`${status.id}: not installed ${tier}${target}\n`);
       continue;
     }
     context.writeStdout(
-      `${status.id}: installed mode=${status.mode ?? "unknown"} preset=${status.presetVersion ?? "unknown"} modified=${status.modified}${target}\n`,
+      `${status.id}: installed mode=${status.mode ?? "unknown"} preset=${status.presetVersion ?? "unknown"} modified=${status.modified} hash=${status.blockSha256 ?? "none"} effective=${status.effective} ${tier}${target}\n`,
     );
   }
   return 0;
@@ -357,7 +375,8 @@ async function handleStatus(context: RunContext): Promise<number> {
 async function handleDoctor(context: RunContext): Promise<number> {
   const nodeVersion = context.runtime.nodeVersion ?? process.version;
   const platform = context.runtime.platform ?? process.platform;
-  const stateFile = context.runtime.stateFile ?? defaultStateFile();
+  const stateFile =
+    context.runtime.stateFile ?? defaultStateFile(context.runtime.env ?? process.env);
   const adapters = context.registry.list();
 
   context.writeStdout("be-like-neon doctor\n");
@@ -371,9 +390,11 @@ async function handleDoctor(context: RunContext): Promise<number> {
   for (const adapter of adapters) {
     const isDetected = await adapter.detect({
       scope: context.parsed.scope,
-      directory: context.parsed.directory,
+      directory: scopeDirectory(context),
     });
-    context.writeStdout(`  ${adapter.id}: ${isDetected ? "detected" : "not detected"}\n`);
+    context.writeStdout(
+      `  ${adapter.id}: ${isDetected ? "detected" : "not detected"} tier=${adapter.priorityTier} priority=${adapter.priorityVerification}\n`,
+    );
   }
   return 0;
 }

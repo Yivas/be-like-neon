@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isValidAddedLead, type RestoreInfo } from "./compose.ts";
+import { isValidSeparator, type RestoreInfo } from "./compose.ts";
+import type { Scope } from "./adapter.ts";
 import { isMode, type Mode } from "./presets.ts";
 
 export interface InstallRecord extends RestoreInfo {
@@ -10,6 +11,9 @@ export interface InstallRecord extends RestoreInfo {
   mode: Mode;
   presetVersion: string;
   presetHash: string;
+  scope: Scope;
+  owners: string[];
+  fileSha256: string;
 }
 
 export interface StateStore {
@@ -32,25 +36,36 @@ interface StateFile {
   records: Record<string, InstallRecord>;
 }
 
-const STATE_FILE_VERSION = 1;
+const STATE_FILE_VERSION = 2;
 
 function isEol(value: unknown): value is "\n" | "\r\n" {
   return value === "\n" || value === "\r\n";
 }
 
+function isScope(value: unknown): value is Scope {
+  return value === "global" || value === "project";
+}
+
 function isInstallRecord(value: unknown): value is InstallRecord {
   if (!value || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
+  const owners = record.owners;
   return (
     typeof record.target === "string" &&
     isMode(record.mode) &&
     typeof record.presetVersion === "string" &&
     typeof record.presetHash === "string" &&
+    isScope(record.scope) &&
+    Array.isArray(owners) &&
+    owners.length > 0 &&
+    owners.every((owner) => typeof owner === "string" && owner.length > 0) &&
     isEol(record.eol) &&
     typeof record.fileExisted === "boolean" &&
     (record.originalSha256 === null || typeof record.originalSha256 === "string") &&
-    isValidAddedLead(record.addedLead, record.eol) &&
-    typeof record.blockSha256 === "string"
+    isValidSeparator(record.addedPrefix, record.eol) &&
+    isValidSeparator(record.addedSuffix, record.eol) &&
+    typeof record.blockSha256 === "string" &&
+    typeof record.fileSha256 === "string"
   );
 }
 

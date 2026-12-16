@@ -1,0 +1,107 @@
+import * as os from "node:os";
+import * as path from "node:path";
+import type { AdapterContract, AdapterOptions, DetectOptions, Scope } from "../core/adapter.ts";
+import { defaultAdapterDeps, type AdapterDeps } from "./deps.ts";
+import { createManagedFileAdapter } from "./managed-file.ts";
+import { pathExists } from "./shared.ts";
+
+interface ScopeOptions {
+  scope: Scope;
+  directory: string | undefined;
+}
+
+function projectRoot(options: ScopeOptions): string {
+  return options.directory ? path.resolve(options.directory) : process.cwd();
+}
+
+function claudeConfigDir(options: ScopeOptions, deps: AdapterDeps): string {
+  if (options.directory && options.scope === "global") {
+    return path.join(path.resolve(options.directory), ".claude");
+  }
+  const override = deps.env.CLAUDE_CONFIG_DIR;
+  if (options.directory === undefined && typeof override === "string" && override.trim()) {
+    return path.resolve(override);
+  }
+  return path.join(deps.home, ".claude");
+}
+
+function hasClaudeMemory(directory: string, deps: AdapterDeps): boolean {
+  const dotClaude = path.join(directory, ".claude", "CLAUDE.md");
+  const ignored = new Set([
+    path.resolve(path.join(claudeConfigDir({ scope: "global", directory: undefined }, deps), "CLAUDE.md")),
+    path.resolve(path.join(os.homedir(), ".claude", "CLAUDE.md")),
+  ]);
+  return (
+    pathExists(path.join(directory, "CLAUDE.md")) ||
+    pathExists(path.join(directory, "CLAUDE.local.md")) ||
+    (pathExists(dotClaude) && !ignored.has(path.resolve(dotClaude)))
+  );
+}
+
+function hasClaudeMemoryInAncestors(directory: string, deps: AdapterDeps): boolean {
+  let current = path.dirname(directory);
+  for (;;) {
+    if (hasClaudeMemory(current, deps)) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
+function resolveProjectTarget(options: ScopeOptions, deps: AdapterDeps): string {
+  const project = projectRoot(options);
+  const rootClaude = path.join(project, "CLAUDE.md");
+  if (pathExists(rootClaude)) return rootClaude;
+  const dotClaude = path.join(project, ".claude", "CLAUDE.md");
+  if (pathExists(dotClaude)) return dotClaude;
+  const localClaude = path.join(project, "CLAUDE.local.md");
+  const agentsFile = path.join(project, "AGENTS.md");
+  if (
+    !pathExists(localClaude) &&
+    !hasClaudeMemoryInAncestors(project, deps) &&
+    pathExists(agentsFile)
+  ) {
+    return agentsFile;
+  }
+  return rootClaude;
+}
+
+function resolveTarget(options: ScopeOptions, deps: AdapterDeps): string {
+  if (options.scope === "global") {
+    return path.join(claudeConfigDir(options, deps), "CLAUDE.md");
+  }
+  return resolveProjectTarget(options, deps);
+}
+
+function detect(options: DetectOptions, deps: AdapterDeps): boolean {
+  if (options.scope === "global") {
+    return pathExists(claudeConfigDir(options, deps));
+  }
+  const project = projectRoot(options);
+  const globalConfigDir = claudeConfigDir({ scope: "global", directory: undefined }, deps);
+  return (
+    hasClaudeMemory(project, deps) ||
+    hasClaudeMemoryInAncestors(project, deps) ||
+    pathExists(globalConfigDir)
+  );
+}
+
+export function createClaudeCodeAdapter(
+  deps: AdapterDeps = defaultAdapterDeps(),
+): AdapterContract {
+  return createManagedFileAdapter(
+    {
+      id: "claude-code",
+      displayName: "Claude Code",
+      priorityTier: "T1",
+      priorityVerification: "fixture-tested",
+      detect: (options) => detect(options, deps),
+      resolveInstallTarget: (options: AdapterOptions) => resolveTarget(options, deps),
+      targetNote: (target, options) =>
+        options.scope === "project" && path.basename(target) === "AGENTS.md"
+          ? "targets AGENTS.md because Claude Code reads it when no CLAUDE.md memory is present"
+          : null,
+    },
+    deps,
+  );
+}

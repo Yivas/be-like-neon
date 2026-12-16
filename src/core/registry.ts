@@ -1,3 +1,5 @@
+import { createBuiltInAdapters } from "../adapters/index.ts";
+import { defaultAdapterDeps, type AdapterDeps } from "../adapters/deps.ts";
 import type { AdapterContract } from "./adapter.ts";
 
 export class RegistryError extends Error {
@@ -35,6 +37,6 @@ export function createRegistry(adapters: readonly AdapterContract[] = []): Adapt
   return registry;
 }
 
-export function createDefaultRegistry(): AdapterRegistry {
-  return new AdapterRegistry();
+export function createDefaultRegistry(deps: Partial<AdapterDeps> = {}): AdapterRegistry {
+  return createRegistry(createBuiltInAdapters(defaultAdapterDeps(deps)));
 }

@@ -7,7 +7,8 @@ export interface RestoreInfo {
   eol: Eol;
   fileExisted: boolean;
   originalSha256: string | null;
-  addedLead: string;
+  addedPrefix: string;
+  addedSuffix: string;
   blockSha256: string;
 }
 
@@ -63,17 +64,24 @@ interface LineInfo {
   next: number;
 }
 
+function readLineAt(text: string, index: number): LineInfo | undefined {
+  if (index >= text.length) return undefined;
+  const newline = text.indexOf("\n", index);
+  if (newline === -1) {
+    return { content: text.slice(index), start: index, end: text.length, next: text.length };
+  }
+  const end = newline > index && text[newline - 1] === "\r" ? newline - 1 : newline;
+  return { content: text.slice(index, end), start: index, end, next: newline + 1 };
+}
+
 function* scanLines(text: string): Generator<LineInfo> {
   let index = text.startsWith("\uFEFF") ? 1 : 0;
   while (index < text.length) {
-    const newline = text.indexOf("\n", index);
-    if (newline === -1) {
-      yield { content: text.slice(index), start: index, end: text.length, next: text.length };
-      return;
-    }
-    const end = newline > index && text[newline - 1] === "\r" ? newline - 1 : newline;
-    yield { content: text.slice(index, end), start: index, end, next: newline + 1 };
-    index = newline + 1;
+    const line = readLineAt(text, index);
+    if (!line) return;
+    yield line;
+    if (line.next <= index) return;
+    index = line.next;
   }
 }
 
@@ -94,14 +102,20 @@ function convertEol(text: string, eol: Eol): string {
   return eol === "\n" ? normalized : normalized.replace(/\n/g, "\r\n");
 }
 
-export function isValidAddedLead(value: unknown, eol: Eol): boolean {
-  return (eol === "\n" || eol === "\r\n") &&
-    (value === "" || value === eol || value === eol + eol);
+export function isValidSeparator(value: unknown, eol: Eol): boolean {
+  return (
+    (eol === "\n" || eol === "\r\n") &&
+    (value === "" || value === eol || value === eol + eol)
+  );
 }
 
-function validateRecordedLead(restore?: RestoreInfo): void {
-  if (restore && !isValidAddedLead(restore.addedLead, restore.eol)) {
-    throw new ComposeError("Invalid addedLead for the recorded line ending.");
+function validateRestoreInfo(restore?: RestoreInfo): void {
+  if (!restore) return;
+  if (
+    !isValidSeparator(restore.addedPrefix, restore.eol) ||
+    !isValidSeparator(restore.addedSuffix, restore.eol)
+  ) {
+    throw new ComposeError("Invalid recorded separator for the managed block.");
   }
 }
 
@@ -166,15 +180,89 @@ export function findManagedBlock(document: string): ManagedBlockInfo | undefined
   };
 }
 
-function deterministicCandidate(document: string, block: ManagedBlockInfo): string {
+function findFrontmatterEnd(text: string, start: number): number | undefined {
+  const first = readLineAt(text, start);
+  if (!first || first.content !== "---" || first.next <= first.end) return undefined;
+  let index = first.next;
+  while (index < text.length) {
+    const line = readLineAt(text, index);
+    if (!line) return undefined;
+    if (line.content === "---" || line.content === "...") {
+      return line.next;
+    }
+    if (line.next <= index) return undefined;
+    index = line.next;
+  }
+  return undefined;
+}
+
+export function canonicalInsertionIndex(text: string): number {
+  const bomEnd = text.startsWith("\uFEFF") ? 1 : 0;
+  const frontmatterEnd = findFrontmatterEnd(text, bomEnd);
+  return frontmatterEnd ?? bomEnd;
+}
+
+function insertAtCanonicalTop(
+  base: string,
+  renderedBlock: string,
+  eol: Eol,
+): { document: string; addedPrefix: string; addedSuffix: string } {
+  const slot = canonicalInsertionIndex(base);
+  const prefixSlice = base.slice(0, slot);
+  const addedPrefix =
+    prefixSlice.length > 0 &&
+    prefixSlice !== "\uFEFF" &&
+    !prefixSlice.endsWith("\n")
+      ? eol
+      : "";
+  const afterSlot = base.slice(slot);
+  const addedSuffix =
+    afterSlot.length === 0 || /^(\r\n|\n)/.test(afterSlot) ? "" : eol;
+  const document =
+    prefixSlice + addedPrefix + renderedBlock + addedSuffix + afterSlot;
+  return { document, addedPrefix, addedSuffix };
+}
+
+function detachManagedBlock(
+  document: string,
+  block: ManagedBlockInfo,
+  restore?: RestoreInfo,
+): string {
+  const eol = detectEol(document);
   let before = document.slice(0, block.start);
-  const after = document.slice(block.end);
-  if (block.end === document.length) {
+  let after = document.slice(block.end);
+
+  if (restore) {
+    const prefix = convertEol(restore.addedPrefix, eol);
+    const suffix = convertEol(restore.addedSuffix, eol);
+    if (prefix.length > 0 && before.endsWith(prefix)) {
+      before = before.slice(0, -prefix.length);
+    }
+    if (suffix.length > 0 && after.startsWith(suffix)) {
+      after = after.slice(suffix.length);
+    }
+  } else if (block.start === canonicalInsertionIndex(document)) {
+    if (after.startsWith("\r\n")) {
+      after = after.slice(2);
+    } else if (after.startsWith("\n")) {
+      after = after.slice(1);
+    }
+  } else if (block.end === document.length) {
     if (before.endsWith("\r\n")) {
       before = before.slice(0, -2);
     } else if (before.endsWith("\n")) {
       before = before.slice(0, -1);
     }
+  }
+
+  const beforeHasContent = before.length > 0 && before !== "\uFEFF";
+  if (
+    beforeHasContent &&
+    after.length > 0 &&
+    !before.endsWith("\n") &&
+    !after.startsWith("\n")
+  ) {
+    return before + eol + after;
   }
   return before + after;
 }
@@ -185,59 +273,61 @@ export function applyPreset(
   options: ApplyOptions = {},
 ): ComposeOutcome {
   const previousState = options.previousState;
-  validateRecordedLead(previousState);
+  validateRestoreInfo(previousState);
   const source = existingDocument ?? "";
   const existingBlock = findManagedBlock(source);
 
+  let base: string;
+  let eol: Eol;
+  let fileExisted: boolean;
+  let originalSha256: string | null;
+
   if (existingBlock) {
     const currentBlockText = source.slice(existingBlock.start, existingBlock.end);
-    const currentFingerprint = blockFingerprint(currentBlockText);
-    if (previousState && previousState.blockSha256 !== currentFingerprint && !options.force) {
+    if (
+      previousState &&
+      previousState.blockSha256 !== blockFingerprint(currentBlockText) &&
+      !options.force
+    ) {
       throw new ComposeError(
         "Managed block content was edited manually. Re-run with force to overwrite it.",
       );
     }
-
-    const eol = existingBlock.eol;
-    const replacement = renderManagedBlock(preset, eol);
-    const document =
-      source.slice(0, existingBlock.start) + replacement + source.slice(existingBlock.end);
-    const block = findManagedBlock(document);
-    if (!block) {
-      throw new ComposeError("Composed document is missing the managed block.");
-    }
-
-    const restore: RestoreInfo = {
-      eol,
-      fileExisted: previousState?.fileExisted ?? true,
-      originalSha256: previousState
-        ? previousState.originalSha256
-        : sha256Text(deterministicCandidate(source, existingBlock)),
-      addedLead: previousState ? convertEol(previousState.addedLead, eol) : "",
-      blockSha256: blockFingerprint(replacement),
-    };
-
-    return { document, changed: document !== source, block, restore };
+    base = detachManagedBlock(source, existingBlock, previousState);
+    eol = detectEol(base.length > 0 ? base : source);
+    fileExisted = previousState?.fileExisted ?? true;
+    originalSha256 = previousState
+      ? previousState.originalSha256
+      : sha256Text(base);
+  } else {
+    base = source;
+    eol = detectEol(source);
+    fileExisted = existingDocument !== undefined;
+    originalSha256 = existingDocument === undefined ? null : sha256Text(source);
   }
 
-  const eol = detectEol(source);
   const rendered = renderManagedBlock(preset, eol);
-  const lead = source.length === 0 ? "" : source.endsWith("\n") ? eol : eol + eol;
-  const document = source + lead + rendered;
-  const block = findManagedBlock(document);
+  const insertion = insertAtCanonicalTop(base, rendered, eol);
+  const block = findManagedBlock(insertion.document);
   if (!block) {
     throw new ComposeError("Composed document is missing the managed block.");
   }
 
   const restore: RestoreInfo = {
     eol,
-    fileExisted: existingDocument !== undefined,
-    originalSha256: existingDocument === undefined ? null : sha256Text(source),
-    addedLead: lead,
+    fileExisted,
+    originalSha256,
+    addedPrefix: insertion.addedPrefix,
+    addedSuffix: insertion.addedSuffix,
     blockSha256: blockFingerprint(rendered),
   };
 
-  return { document, changed: document !== source, block, restore };
+  return {
+    document: insertion.document,
+    changed: insertion.document !== source,
+    block,
+    restore,
+  };
 }
 
 export function removeManagedBlock(
@@ -245,7 +335,7 @@ export function removeManagedBlock(
   restore?: RestoreInfo,
   options: RemoveOptions = {},
 ): RemoveOutcome {
-  validateRecordedLead(restore);
+  validateRestoreInfo(restore);
   const block = findManagedBlock(currentDocument);
   if (!block) {
     return {
@@ -265,17 +355,7 @@ export function removeManagedBlock(
     );
   }
 
-  const eol = detectEol(currentDocument);
-  const lead = restore ? convertEol(restore.addedLead, eol) : "";
-  let document: string;
-  if (lead && currentDocument.endsWith(lead, block.start)) {
-    const before = currentDocument.slice(0, block.start - lead.length);
-    const after = currentDocument.slice(block.end);
-    const boundary = before && after && !before.endsWith("\n") ? eol : "";
-    document = before + boundary + after;
-  } else {
-    document = deterministicCandidate(currentDocument, block);
-  }
+  const document = detachManagedBlock(currentDocument, block, restore);
   const exact = restore
     ? restore.fileExisted
       ? restore.originalSha256 !== null && sha256Text(document) === restore.originalSha256

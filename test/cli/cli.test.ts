@@ -40,6 +40,8 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
   const adapter: AdapterContract = {
     id: "fake",
     displayName: "Fake Harness",
+    priorityTier: "T1",
+    priorityVerification: "fixture-tested",
     detect(options: DetectOptions): boolean {
       calls.push({ method: "detect", options });
       return true;
@@ -59,6 +61,9 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
           mode: preset.mode,
           presetVersion: preset.version,
           presetHash: preset.sha256,
+          scope: options.scope,
+          owners: ["fake"],
+          fileSha256: blockFingerprint(outcome.document),
           ...outcome.restore,
         });
       }
@@ -85,6 +90,9 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
           mode: preset.mode,
           presetVersion: preset.version,
           presetHash: preset.sha256,
+          scope: options.scope,
+          owners: ["fake"],
+          fileSha256: blockFingerprint(outcome.document),
           ...outcome.restore,
         });
       }
@@ -108,6 +116,10 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
           presetVersion: null,
           modified: false,
           target: null,
+          blockSha256: null,
+          effective: false,
+          priorityTier: "T1",
+          priorityVerification: "fixture-tested",
         };
       }
       const document = fs.readFileSync(target, "utf-8");
@@ -124,6 +136,10 @@ function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract;
         presetVersion: record?.presetVersion ?? null,
         modified,
         target: block ? target : null,
+        blockSha256: block ? blockFingerprint(document.slice(block.start, block.end)) : null,
+        effective: Boolean(block),
+        priorityTier: "T1",
+        priorityVerification: "fixture-tested",
       };
     },
     uninstall(options: AdapterOptions): AdapterOperationResult {
@@ -258,8 +274,8 @@ test(
     assert.equal(await runCli(args, firstCapture.runtime), 0);
 
     const content = fs.readFileSync(userFile, "utf-8");
-    assert.ok(content.startsWith(original));
-    assert.ok(content.includes(`<be_like_neon mode="safe" v="1">`));
+    assert.ok(content.startsWith(`<be_like_neon mode="safe" v="1">`));
+    assert.ok(content.endsWith(original));
     assert.equal(content.split("<be_like_neon").length - 1, 1);
 
     const installCall = calls.find((call) => call.method === "install")?.options as ModeOptions;
@@ -438,7 +454,7 @@ test(
     const capture = createRuntime(registry, dir);
     assert.equal(await runCli(["install", "--directory=--dry-run", "--dry-run"], capture.runtime), 0);
     const options = calls.find((call) => call.method === "install")?.options as ModeOptions;
-    assert.equal(options.directory, "--dry-run");
+    assert.equal(options.directory, path.resolve(dir, "--dry-run"));
     assert.equal(options.dryRun, true);
     assert.match(capture.stdout(), /\[dry-run\] install fake/);
     assert.deepEqual(fs.readdirSync(subdir), []);
