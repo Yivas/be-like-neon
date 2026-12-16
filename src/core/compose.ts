@@ -94,6 +94,17 @@ function convertEol(text: string, eol: Eol): string {
   return eol === "\n" ? normalized : normalized.replace(/\n/g, "\r\n");
 }
 
+export function isValidAddedLead(value: unknown, eol: Eol): boolean {
+  return (eol === "\n" || eol === "\r\n") &&
+    (value === "" || value === eol || value === eol + eol);
+}
+
+function recordedLead(restore: RestoreInfo, eol: Eol): string {
+  return isValidAddedLead(restore.addedLead, restore.eol)
+    ? convertEol(restore.addedLead, eol)
+    : "";
+}
+
 export function renderManagedBlock(preset: PresetDocument, eol: Eol = "\n"): string {
   const body = convertEol(preset.text, eol);
   return `<be_like_neon mode="${preset.mode}" v="${BLOCK_FORMAT_VERSION}">${eol}${body}</be_like_neon>${eol}`;
@@ -102,8 +113,20 @@ export function renderManagedBlock(preset: PresetDocument, eol: Eol = "\n"): str
 export function findManagedBlock(document: string): ManagedBlockInfo | undefined {
   const opens: LineInfo[] = [];
   const closes: LineInfo[] = [];
+  let fence: string | undefined;
 
   for (const line of scanLines(document)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.content);
+    const run = marker?.[1];
+    const rest = marker?.[2] ?? "";
+    if (fence) {
+      if (run?.startsWith(fence) && /^[ \t]*$/.test(rest)) fence = undefined;
+      continue;
+    }
+    if (run && !(run.startsWith("`") && rest.includes("`"))) {
+      fence = run;
+      continue;
+    }
     if (OPEN_TAG_PATTERN.test(line.content)) {
       opens.push(line);
     } else if (CLOSE_TAG_PATTERN.test(line.content)) {
@@ -183,15 +206,15 @@ export function applyPreset(
       throw new ComposeError("Composed document is missing the managed block.");
     }
 
-    const restore: RestoreInfo = previousState
-      ? { ...previousState, eol, blockSha256: blockFingerprint(replacement) }
-      : {
-          eol,
-          fileExisted: true,
-          originalSha256: sha256Text(deterministicCandidate(source, existingBlock)),
-          addedLead: "",
-          blockSha256: blockFingerprint(replacement),
-        };
+    const restore: RestoreInfo = {
+      eol,
+      fileExisted: previousState?.fileExisted ?? true,
+      originalSha256: previousState
+        ? previousState.originalSha256
+        : sha256Text(deterministicCandidate(source, existingBlock)),
+      addedLead: previousState ? recordedLead(previousState, eol) : "",
+      blockSha256: blockFingerprint(replacement),
+    };
 
     return { document, changed: document !== source, block, restore };
   }
@@ -240,30 +263,17 @@ export function removeManagedBlock(
     );
   }
 
-  let removeStart = block.start;
-  let usedRecordedLead = false;
-  if (
-    restore &&
-    restore.addedLead.length > 0 &&
-    block.start >= restore.addedLead.length &&
-    currentDocument.slice(block.start - restore.addedLead.length, block.start) ===
-      restore.addedLead
-  ) {
-    removeStart = block.start - restore.addedLead.length;
-    usedRecordedLead = true;
+  const eol = detectEol(currentDocument);
+  const lead = restore ? recordedLead(restore, eol) : "";
+  let document: string;
+  if (lead && currentDocument.endsWith(lead, block.start)) {
+    const before = currentDocument.slice(0, block.start - lead.length);
+    const after = currentDocument.slice(block.end);
+    const boundary = before && after && !before.endsWith("\n") ? eol : "";
+    document = before + boundary + after;
+  } else {
+    document = deterministicCandidate(currentDocument, block);
   }
-
-  let before = currentDocument.slice(0, removeStart);
-  const after = currentDocument.slice(block.end);
-  if (!usedRecordedLead && block.end === currentDocument.length) {
-    if (before.endsWith("\r\n")) {
-      before = before.slice(0, -2);
-    } else if (before.endsWith("\n")) {
-      before = before.slice(0, -1);
-    }
-  }
-
-  const document = before + after;
   const exact = restore
     ? restore.fileExisted
       ? restore.originalSha256 !== null && sha256Text(document) === restore.originalSha256

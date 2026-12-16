@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { runCli, type CliRuntime } from "../../src/cli/index.ts";
 import type {
   AdapterContract,
@@ -18,7 +20,7 @@ import {
   findManagedBlock,
   removeManagedBlock,
 } from "../../src/core/compose.ts";
-import { loadPreset } from "../../src/core/presets.ts";
+import { assertModeAllowed, EXPERIMENTAL_WARNING, loadPreset } from "../../src/core/presets.ts";
 import { createRegistry, type AdapterRegistry } from "../../src/core/registry.ts";
 import { createStateStore } from "../../src/core/state.ts";
 
@@ -27,13 +29,13 @@ interface FakeCall {
   options: unknown;
 }
 
-function createFakeAdapter(): { adapter: AdapterContract; calls: FakeCall[] } {
+function createFakeAdapter(baseDir = process.cwd()): { adapter: AdapterContract; calls: FakeCall[] } {
   const calls: FakeCall[] = [];
 
   const targetFile = (options: AdapterOptions): string =>
-    path.resolve(options.directory ?? process.cwd(), "FAKE.md");
+    path.resolve(baseDir, options.directory ?? ".", "FAKE.md");
   const stateFile = (options: AdapterOptions): string =>
-    path.resolve(options.directory ?? process.cwd(), ".fake-be-like-neon-state.json");
+    path.resolve(baseDir, options.directory ?? ".", ".fake-be-like-neon-state.json");
 
   const adapter: AdapterContract = {
     id: "fake",
@@ -192,6 +194,35 @@ function withTempDir(run: (dir: string) => Promise<void>): () => Promise<void> {
   };
 }
 
+test("symlinked CLI runs help, export and experimental refusal", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-link-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const link = path.join(dir, "cli.ts");
+  const entry = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
+  try {
+    fs.symlinkSync(entry, link, "file");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EPERM" || code === "EACCES" || code === "ENOSYS" || code === "ENOTSUP") {
+      t.skip(`Cannot create a file symlink: ${code}`);
+      return;
+    }
+    throw error;
+  }
+  const run = (...args: string[]) => spawnSync(process.execPath, [link, ...args], {
+    cwd: dir, encoding: "utf8",
+  });
+  const help = run("--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage: be-like-neon/);
+  const exported = run("export", "--mode", "safe");
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.equal(exported.stdout, loadPreset("safe").text);
+  const refused = run("install", "--mode", "experimental");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /Refusing experimental mode/);
+});
+
 test(
   "export prints clean presets to stdout without writing files",
   withTempDir(async (dir) => {
@@ -208,6 +239,7 @@ test(
     );
     assert.equal(experimentalCode, 0);
     assert.equal(experimentalCapture.stdout(), loadPreset("experimental").text);
+    assert.equal(experimentalCapture.stderr(), "");
     assert.equal(fs.readdirSync(dir).length, 0);
   }),
 );
@@ -351,6 +383,69 @@ test(
 );
 
 test(
+  "install and switch warn before adapter execution and forward effective consent",
+  withTempDir(async (dir) => {
+    for (const action of ["install", "switch"]) {
+      for (const consent of ["flag", "confirmed", "denied"]) {
+        const events: string[] = [];
+        const apply = (options: ModeOptions): AdapterOperationResult => {
+          events.push("adapter");
+          assertModeAllowed(options.mode, options);
+          assert.equal(options.acceptExperimentalRisk, true);
+          return { adapterId: "fake", changed: true, dryRun: false, target: null, message: null };
+        };
+        const adapter = { ...createFakeAdapter().adapter, install: apply, switchMode: apply };
+        const capture = createRuntime(createRegistry([adapter]), dir, {
+          interactive: consent !== "flag",
+          confirmExperimental: async () => consent === "confirmed",
+          writeStderr: (text) => events.push(`stderr: ${text}`),
+          writeStdout: (text) => events.push(`stdout: ${text}`),
+        });
+        const args = [action, "--harness", "fake", "--mode", "experimental"];
+        if (consent === "flag") args.push("--accept-experimental-risk");
+        const code = await runCli(args, capture.runtime);
+        if (consent === "denied") {
+          assert.equal(code, 1);
+          assert.equal(events.includes("adapter"), false);
+        } else {
+          assert.equal(code, 0);
+          assert.deepEqual(events, [
+            `stderr: ${EXPERIMENTAL_WARNING}\n`, "adapter", `stdout: ${action} fake: changed\n`,
+          ]);
+        }
+      }
+    }
+  }),
+);
+
+test(
+  "value options reject missing values without swallowing dry-run",
+  withTempDir(async (dir) => {
+    const { adapter, calls } = createFakeAdapter(dir);
+    const registry = createRegistry([adapter]);
+    const subdir = path.join(dir, "--dry-run");
+    fs.mkdirSync(subdir);
+    for (const action of ["install", "uninstall"]) {
+      for (const flag of ["--directory", "--mode", "--scope", "--harness"]) {
+        for (const args of [[flag, "--dry-run"], [flag, "-h"], [flag], [flag, ""], [`${flag}=`]]) {
+          const capture = createRuntime(registry, dir);
+          assert.equal(await runCli([action, ...args], capture.runtime), 1);
+          assert.match(capture.stderr(), /Missing value/);
+        }
+      }
+    }
+    assert.deepEqual([...calls], []);
+    const capture = createRuntime(registry, dir);
+    assert.equal(await runCli(["install", "--directory=--dry-run", "--dry-run"], capture.runtime), 0);
+    const options = calls.find((call) => call.method === "install")?.options as ModeOptions;
+    assert.equal(options.directory, "--dry-run");
+    assert.equal(options.dryRun, true);
+    assert.match(capture.stdout(), /\[dry-run\] install fake/);
+    assert.deepEqual(fs.readdirSync(subdir), []);
+  }),
+);
+
+test(
   "dry-run previews install without writing files",
   withTempDir(async (dir) => {
     const { adapter, calls } = createFakeAdapter();
@@ -393,11 +488,20 @@ test(
     const { adapter } = createFakeAdapter();
     const registry = createRegistry([adapter]);
     const base = ["--harness", "fake", "--scope", "project", "--directory", dir];
+    const store = createStateStore(path.join(dir, ".fake-be-like-neon-state.json"));
+    const assertStoredPreset = (mode: "safe" | "experimental") => {
+      const record = store.get(path.join(dir, "FAKE.md"));
+      const preset = loadPreset(mode);
+      assert.equal(record?.mode, mode);
+      assert.equal(record?.presetVersion, preset.version);
+      assert.equal(record?.presetHash, preset.sha256);
+    };
 
     assert.equal(
       await runCli(["install", ...base], createRuntime(registry, dir).runtime),
       0,
     );
+    assertStoredPreset("safe");
 
     const switchNoMode = createRuntime(registry, dir);
     assert.equal(await runCli(["switch", ...base], switchNoMode.runtime), 1);
@@ -414,6 +518,7 @@ test(
     const content = fs.readFileSync(path.join(dir, "FAKE.md"), "utf-8");
     assert.ok(content.includes(`mode="experimental"`));
 
+    assertStoredPreset("experimental");
     const statusCapture = createRuntime(registry, dir);
     assert.equal(await runCli(["status", ...base], statusCapture.runtime), 0);
     assert.match(statusCapture.stdout(), /status|installed/);
@@ -426,6 +531,7 @@ test(
       await runCli(["switch", ...base, "--mode", "safe"], backCapture.runtime),
       0,
     );
+    assertStoredPreset("safe");
     assert.ok(
       fs.readFileSync(path.join(dir, "FAKE.md"), "utf-8").includes(`mode="safe"`),
     );

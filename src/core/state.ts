@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { RestoreInfo } from "./compose.ts";
+import { isValidAddedLead, type RestoreInfo } from "./compose.ts";
 import { isMode, type Mode } from "./presets.ts";
 
 export interface InstallRecord extends RestoreInfo {
@@ -48,7 +49,7 @@ function isInstallRecord(value: unknown): value is InstallRecord {
     isEol(record.eol) &&
     typeof record.fileExisted === "boolean" &&
     (record.originalSha256 === null || typeof record.originalSha256 === "string") &&
-    typeof record.addedLead === "string" &&
+    isValidAddedLead(record.addedLead, record.eol) &&
     typeof record.blockSha256 === "string"
   );
 }
@@ -88,6 +89,83 @@ function parseStateFile(raw: string, filePath: string): StateFile {
   return { version: STATE_FILE_VERSION, records };
 }
 
+const LOCK_TIMEOUT_MS = 10_000;
+const STALE_LOCK_MS = 30_000;
+const waitBuffer = new Int32Array(new SharedArrayBuffer(4));
+
+function isTransient(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EPERM" || code === "EACCES" || code === "EBUSY";
+}
+
+function retryTransient(operation: () => void): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      operation();
+      return;
+    } catch (error) {
+      if (!isTransient(error) || attempt >= 10) throw error;
+      Atomics.wait(waitBuffer, 0, 0, 10 * (attempt + 1));
+    }
+  }
+}
+
+function clearStaleLock(lockPath: string): void {
+  const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+  if (!stat || Date.now() - stat.mtimeMs < STALE_LOCK_MS) return;
+
+  // Serialize recovery so two waiters cannot unlink a newly acquired lock.
+  const recovery = `${lockPath}.recovery`;
+  const fd = fs.openSync(recovery, "wx");
+  try {
+    const current = fs.statSync(lockPath, { throwIfNoEntry: false });
+    if (!current || Date.now() - current.mtimeMs < STALE_LOCK_MS) return;
+    const pid = Number(fs.readFileSync(lockPath, "utf8"));
+    if (Number.isSafeInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") return;
+      }
+    }
+    fs.unlinkSync(lockPath);
+  } finally {
+    fs.closeSync(fd);
+    retryTransient(() => fs.unlinkSync(recovery));
+  }
+}
+
+function withStateLock(filePath: string, operation: () => void): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const lockPath = `${filePath}.lock`;
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let fd: number;
+  for (;;) {
+    try {
+      fd = fs.openSync(lockPath, "wx");
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" && !isTransient(error)) throw error;
+      if (Date.now() >= deadline) throw new StateError(`Timed out waiting for ${lockPath}.`);
+      try {
+        clearStaleLock(lockPath);
+      } catch (recoveryError) {
+        const code = (recoveryError as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST" && code !== "ENOENT" && !isTransient(recoveryError)) throw recoveryError;
+      }
+      Atomics.wait(waitBuffer, 0, 0, 10);
+    }
+  }
+  try {
+    fs.writeFileSync(fd, String(process.pid));
+    operation();
+  } finally {
+    fs.closeSync(fd);
+    retryTransient(() => fs.unlinkSync(lockPath));
+  }
+}
+
 export function createStateStore(filePath: string): StateStore {
   const resolvedPath = path.resolve(filePath);
 
@@ -105,10 +183,13 @@ export function createStateStore(filePath: string): StateStore {
   };
 
   const write = (state: StateFile): void => {
-    fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
-    const temporaryPath = `${resolvedPath}.tmp-${process.pid}`;
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
-    fs.renameSync(temporaryPath, resolvedPath);
+    const temporaryPath = `${resolvedPath}.tmp-${process.pid}-${randomUUID()}`;
+    try {
+      fs.writeFileSync(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, { flag: "wx" });
+      retryTransient(() => fs.renameSync(temporaryPath, resolvedPath));
+    } finally {
+      retryTransient(() => fs.rmSync(temporaryPath, { force: true }));
+    }
   };
 
   return {
@@ -121,16 +202,21 @@ export function createStateStore(filePath: string): StateStore {
       return Object.values(read().records).map((record) => ({ ...record }));
     },
     set(record) {
-      const state = read();
-      state.records[path.resolve(record.target)] = { ...record, target: path.resolve(record.target) };
-      write(state);
+      withStateLock(resolvedPath, () => {
+        const state = read();
+        const target = path.resolve(record.target);
+        state.records[target] = { ...record, target };
+        write(state);
+      });
     },
     delete(target) {
-      const state = read();
-      const key = path.resolve(target);
-      if (!(key in state.records)) return;
-      delete state.records[key];
-      write(state);
+      withStateLock(resolvedPath, () => {
+        const state = read();
+        const key = path.resolve(target);
+        if (!(key in state.records)) return;
+        delete state.records[key];
+        write(state);
+      });
     },
   };
 }

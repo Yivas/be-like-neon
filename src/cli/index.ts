@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import * as path from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -12,6 +13,7 @@ import type {
 } from "../core/adapter.ts";
 import {
   assertModeAllowed,
+  EXPERIMENTAL_WARNING,
   isMode,
   loadPreset,
   type Mode,
@@ -115,17 +117,11 @@ function parseArguments(argv: readonly string[]): ParsedArguments {
     if (token.startsWith("--")) {
       const equalsIndex = token.indexOf("=");
       const flag = equalsIndex === -1 ? token : token.slice(0, equalsIndex);
-      let value: string;
-      if (equalsIndex !== -1) {
-        value = token.slice(equalsIndex + 1);
-      } else {
-        const next = argv[index];
-        if (next === undefined) {
-          throw new CliUsageError(`Missing value for ${flag}.`);
-        }
-        value = next;
-        index += 1;
+      const value = equalsIndex === -1 ? argv[index] : token.slice(equalsIndex + 1);
+      if (!value || (equalsIndex === -1 && value.startsWith("-"))) {
+        throw new CliUsageError(`Missing value for ${flag}.`);
       }
+      if (equalsIndex === -1) index += 1;
 
       switch (flag) {
         case "--mode": {
@@ -213,20 +209,17 @@ function availableIds(registry: AdapterRegistry): string {
   return ids.length === 0 ? "none" : ids.join(", ");
 }
 
-async function gateExperimentalMode(context: RunContext, mode: Mode): Promise<void> {
-  if (mode === "safe" || context.parsed.acceptExperimentalRisk) {
-    assertModeAllowed(mode, { acceptExperimentalRisk: context.parsed.acceptExperimentalRisk });
-    return;
-  }
-
+async function gateExperimentalMode(context: RunContext, mode: Mode): Promise<boolean> {
   const interactive =
     context.runtime.interactive ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  let confirmed = false;
-  if (interactive) {
+  let accepted = context.parsed.acceptExperimentalRisk;
+  if (mode === "experimental" && !accepted && interactive) {
     const confirm = context.runtime.confirmExperimental ?? defaultConfirmExperimental;
-    confirmed = await confirm();
+    accepted = await confirm();
   }
-  assertModeAllowed(mode, { acceptExperimentalRisk: confirmed });
+  assertModeAllowed(mode, { acceptExperimentalRisk: accepted });
+  if (mode === "experimental") context.writeStderr(`${EXPERIMENTAL_WARNING}\n`);
+  return accepted;
 }
 
 async function selectAdapters(context: RunContext): Promise<AdapterContract[]> {
@@ -271,11 +264,11 @@ function adapterOptions(context: RunContext): AdapterOptions {
   };
 }
 
-function modeOptions(context: RunContext, mode: Mode): ModeOptions {
+async function modeOptions(context: RunContext, mode: Mode): Promise<ModeOptions> {
   return {
     ...adapterOptions(context),
     mode,
-    acceptExperimentalRisk: context.parsed.acceptExperimentalRisk,
+    acceptExperimentalRisk: await gateExperimentalMode(context, mode),
   };
 }
 
@@ -312,9 +305,8 @@ async function runAdapterAction(
 
 async function handleInstall(context: RunContext): Promise<number> {
   const mode = context.parsed.mode ?? "safe";
-  await gateExperimentalMode(context, mode);
+  const options = await modeOptions(context, mode);
   const adapters = await selectAdapters(context);
-  const options = modeOptions(context, mode);
   return runAdapterAction(context, "install", adapters, (adapter) => adapter.install(options));
 }
 
@@ -323,9 +315,8 @@ async function handleSwitch(context: RunContext): Promise<number> {
   if (mode === undefined) {
     throw new CliUsageError("switch requires --mode <safe|experimental>.");
   }
-  await gateExperimentalMode(context, mode);
+  const options = await modeOptions(context, mode);
   const adapters = await selectAdapters(context);
-  const options = modeOptions(context, mode);
   return runAdapterAction(context, "switch", adapters, (adapter) => adapter.switchMode(options));
 }
 
@@ -480,10 +471,11 @@ export async function runCli(
 function isDirectExecution(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
+  const modulePath = fileURLToPath(import.meta.url);
   try {
-    return path.resolve(entry) === fileURLToPath(import.meta.url);
+    return realpathSync(entry) === realpathSync(modulePath);
   } catch {
-    return false;
+    return path.resolve(entry) === path.resolve(modulePath);
   }
 }
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import {
   applyPreset,
   blockFingerprint,
@@ -61,6 +63,51 @@ test("preserves prior user content byte for byte when appending", () => {
   }
 });
 
+test("ignores managed markers inside Markdown fences", () => {
+  const example = '<be_like_neon mode="safe" v="1">\nMy text\n</be_like_neon>';
+  for (const [open, close] of [
+    ["```xml", "```"],
+    ["   ~~~~xml\n~~~\n````", "  ~~~~~  "],
+    ["  ````\n```\n~~~~\n```` not a close", "   `````"],
+  ] as const) {
+    const original = `${open}\n${example}\n${close}\n`;
+    assert.equal(findManagedBlock(original), undefined);
+    assert.equal(removeManagedBlock(original).document, original);
+    const installed = applyPreset(original, safe);
+    assert.equal(installed.document, original + "\n" + renderManagedBlock(safe));
+    const removal = removeManagedBlock(installed.document, installed.restore);
+    assert.equal(removal.document, original);
+    assert.equal(removal.exact, true);
+  }
+});
+
+test("restore excludes install metadata across persisted mode switches", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-switch-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, "rules.md");
+  const store = createStateStore(path.join(dir, "state.json"));
+  let document = "Keep\n";
+  for (const preset of [safe, experimental, safe]) {
+    const previousState = store.get(target);
+    const outcome = applyPreset(document, preset, previousState ? { previousState } : {});
+    assert.deepEqual(Object.keys(outcome.restore).sort(), [
+      "addedLead", "blockSha256", "eol", "fileExisted", "originalSha256",
+    ]);
+    store.set({
+      target,
+      mode: preset.mode,
+      presetVersion: preset.version,
+      presetHash: preset.sha256,
+      ...outcome.restore,
+    });
+    const record = store.get(target);
+    assert.equal(record?.mode, preset.mode);
+    assert.equal(record?.presetVersion, preset.version);
+    assert.equal(record?.presetHash, preset.sha256);
+    document = outcome.document;
+  }
+});
+
 test("switching modes replaces the managed block and returns to the same document", () => {
   const original = "Keep my rules.\n";
   const installed = applyPreset(original, safe);
@@ -90,6 +137,40 @@ test("uninstall restores the original document exactly", () => {
     const second = removeManagedBlock(removal.document, installed.restore);
     assert.equal(second.removed, false);
     assert.equal(second.document, removal.document);
+  }
+});
+
+test("uninstall removes only complete separators after EOL conversion", () => {
+  const installed = applyPreset("Keep\n", safe);
+  const converted = installed.document.replaceAll("\n", "\r\n");
+  assert.equal(removeManagedBlock(converted, installed.restore).document, "Keep\r\n");
+  const switched = applyPreset(converted, experimental, { previousState: installed.restore });
+  assert.equal(switched.restore.addedLead, "\r\n");
+  assert.equal(removeManagedBlock(switched.document, switched.restore).document, "Keep\r\n");
+});
+
+test("uninstall preserves a line boundary before appended user text", () => {
+  const installed = applyPreset("Keep", safe);
+  const removal = removeManagedBlock(installed.document + "Next\n", installed.restore);
+  assert.equal(removal.document, "Keep\nNext\n");
+  assert.equal(removal.exact, false);
+});
+
+test("invalid recorded separators cannot erase user rules", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-lead-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createStateStore(path.join(dir, "state.json"));
+  const target = path.join(dir, "rules.md");
+  const installed = applyPreset("User rules\n", safe);
+  for (const addedLead of ["User rules\n\n", "\r\n", "\n\n\n"]) {
+    const record = {
+      target, mode: safe.mode, presetVersion: safe.version, presetHash: safe.sha256,
+      ...installed.restore, addedLead,
+    };
+    fs.writeFileSync(store.filePath, JSON.stringify({ version: 1, records: { [target]: record } }));
+    assert.throws(() => store.get(target), StateError);
+    const removal = removeManagedBlock(installed.document, record);
+    assert.equal(removal.document, "User rules\n");
   }
 });
 
@@ -169,6 +250,39 @@ test("preserves CRLF line endings across install, switch and uninstall", () => {
   const removal = removeManagedBlock(switched.document, switched.restore);
   assert.equal(removal.exact, true);
   assert.equal(removal.document, original);
+});
+
+test("state store recovers a stale lock and retains 60 concurrent writes", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-concurrent-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createStateStore(path.join(dir, "state.json"));
+  const lock = `${store.filePath}.lock`;
+  fs.writeFileSync(lock, "");
+  fs.utimesSync(lock, new Date(0), new Date(0));
+  const moduleUrl = new URL("../../src/core/state.ts", import.meta.url).href;
+  const metadata = JSON.stringify({
+    mode: safe.mode, presetVersion: safe.version, presetHash: safe.sha256,
+    ...applyPreset(undefined, safe).restore,
+  });
+  const script = `
+    const { createStateStore } = await import(process.argv[1]);
+    const store = createStateStore(process.argv[2]);
+    const record = JSON.parse(process.argv[3]);
+    for (let i = 0; i < 20; i++) {
+      store.set({ ...record, target: process.pid + '-' + i });
+    }
+  `;
+  const writes = await Promise.allSettled(Array.from({ length: 3 }, () =>
+    promisify(execFile)(process.execPath, [
+      "--input-type=module", "-e", script, moduleUrl, store.filePath, metadata,
+    ], { cwd: dir }),
+  ));
+  for (const write of writes) {
+    if (write.status === "rejected") throw write.reason;
+    assert.equal(write.value.stdout, "");
+  }
+  assert.equal(store.list().length, 60);
+  assert.deepEqual(fs.readdirSync(dir), ["state.json"]);
 });
 
 test("state store persists install records and detects corrupt state", () => {

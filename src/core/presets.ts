@@ -141,7 +141,7 @@ export function assertModeAllowed(mode: Mode, options: ModeGateOptions = {}): vo
     throw new PresetError(`Unknown mode: ${String(mode)}. Expected "safe" or "experimental".`);
   }
 
-  if (mode === "safe" || options.acceptExperimentalRisk) {
+  if (mode === "safe" || options.acceptExperimentalRisk === true) {
     return;
   }
 

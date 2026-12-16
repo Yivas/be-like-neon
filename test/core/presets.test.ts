@@ -71,6 +71,15 @@ test("rejects invalid modes at runtime", () => {
   );
 });
 
+test("experimental opt-in rejects truthy non-booleans", () => {
+  for (const value of ["false", "true", 1, {}, []]) {
+    assert.throws(
+      () => assertModeAllowed("experimental", { acceptExperimentalRisk: value as unknown as boolean }),
+      PresetError,
+    );
+  }
+});
+
 test("experimental mode requires explicit opt-in before applying", () => {
   assert.doesNotThrow(() => assertModeAllowed("safe"));
   assert.doesNotThrow(() => assertModeAllowed("safe", { acceptExperimentalRisk: false }));
