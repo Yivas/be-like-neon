@@ -419,7 +419,7 @@ test(
 );
 
 test(
-  "value options reject missing values without swallowing dry-run",
+  "security-regression: value options reject missing values without swallowing dry-run",
   withTempDir(async (dir) => {
     const { adapter, calls } = createFakeAdapter(dir);
     const registry = createRegistry([adapter]);

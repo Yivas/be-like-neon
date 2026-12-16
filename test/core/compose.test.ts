@@ -67,6 +67,7 @@ test("ignores managed markers inside Markdown fences", () => {
   const example = '<be_like_neon mode="safe" v="1">\nMy text\n</be_like_neon>';
   for (const [open, close] of [
     ["```xml", "```"],
+    ["\uFEFF```xml", "```"],
     ["   ~~~~xml\n~~~\n````", "  ~~~~~  "],
     ["  ````\n```\n~~~~\n```` not a close", "   `````"],
   ] as const) {
@@ -79,6 +80,15 @@ test("ignores managed markers inside Markdown fences", () => {
     assert.equal(removal.document, original);
     assert.equal(removal.exact, true);
   }
+});
+
+test("keeps an initial BOM outside managed block offsets", () => {
+  const original = "\uFEFF" + renderManagedBlock(safe);
+  const switched = applyPreset(original, experimental);
+  assert.equal(switched.block.start, 1);
+  assert.equal(switched.block.end, switched.document.length);
+  assert.equal(switched.document, "\uFEFF" + renderManagedBlock(experimental));
+  assert.equal(removeManagedBlock(switched.document, switched.restore).document, "\uFEFF");
 });
 
 test("restore excludes install metadata across persisted mode switches", (t) => {
@@ -167,10 +177,15 @@ test("invalid recorded separators cannot erase user rules", (t) => {
       target, mode: safe.mode, presetVersion: safe.version, presetHash: safe.sha256,
       ...installed.restore, addedLead,
     };
+    assert.throws(() => store.set(record), StateError);
+    assert.equal(fs.existsSync(store.filePath), false);
+    for (const document of [installed.document, "User rules\n"]) {
+      assert.throws(() => removeManagedBlock(document, record), ComposeError);
+      assert.throws(() => applyPreset(document, experimental, { previousState: record }), ComposeError);
+    }
     fs.writeFileSync(store.filePath, JSON.stringify({ version: 1, records: { [target]: record } }));
     assert.throws(() => store.get(target), StateError);
-    const removal = removeManagedBlock(installed.document, record);
-    assert.equal(removal.document, "User rules\n");
+    fs.unlinkSync(store.filePath);
   }
 });
 

@@ -8,6 +8,7 @@ import {
   loadPreset,
   PresetError,
   presetPath,
+  validatePresetBody,
 } from "../../src/core/presets.ts";
 
 test("loads the safe preset with version, text and sha256", () => {
@@ -69,6 +70,21 @@ test("rejects invalid modes at runtime", () => {
     () => loadPreset("turbo" as never),
     (error: unknown) => error instanceof PresetError && /Unknown mode/.test(error.message),
   );
+});
+
+test("validatePresetBody rejects extra markdown heading and rule forms", () => {
+  const samples = ["***\n", "_ _ _\n", "----\n", "Title\n===\n"];
+  for (const mode of ["safe", "experimental"] as const) {
+    const base = loadPreset(mode).text;
+    assert.deepEqual(validatePresetBody(mode, base), []);
+    for (const sample of samples) {
+      const errors = validatePresetBody(mode, `${base}${sample}`);
+      assert.ok(
+        errors.some((error) => /horizontal rule|markdown headings/.test(error)),
+        `${mode} must reject ${JSON.stringify(sample)}`,
+      );
+    }
+  }
 });
 
 test("experimental opt-in rejects truthy non-booleans", () => {

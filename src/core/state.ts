@@ -202,6 +202,9 @@ export function createStateStore(filePath: string): StateStore {
       return Object.values(read().records).map((record) => ({ ...record }));
     },
     set(record) {
+      if (!isInstallRecord(record)) {
+        throw new StateError("Invalid install record.");
+      }
       withStateLock(resolvedPath, () => {
         const state = read();
         const target = path.resolve(record.target);

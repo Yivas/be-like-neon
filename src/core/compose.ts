@@ -64,7 +64,7 @@ interface LineInfo {
 }
 
 function* scanLines(text: string): Generator<LineInfo> {
-  let index = 0;
+  let index = text.startsWith("\uFEFF") ? 1 : 0;
   while (index < text.length) {
     const newline = text.indexOf("\n", index);
     if (newline === -1) {
@@ -99,10 +99,10 @@ export function isValidAddedLead(value: unknown, eol: Eol): boolean {
     (value === "" || value === eol || value === eol + eol);
 }
 
-function recordedLead(restore: RestoreInfo, eol: Eol): string {
-  return isValidAddedLead(restore.addedLead, restore.eol)
-    ? convertEol(restore.addedLead, eol)
-    : "";
+function validateRecordedLead(restore?: RestoreInfo): void {
+  if (restore && !isValidAddedLead(restore.addedLead, restore.eol)) {
+    throw new ComposeError("Invalid addedLead for the recorded line ending.");
+  }
 }
 
 export function renderManagedBlock(preset: PresetDocument, eol: Eol = "\n"): string {
@@ -184,9 +184,10 @@ export function applyPreset(
   preset: PresetDocument,
   options: ApplyOptions = {},
 ): ComposeOutcome {
+  const previousState = options.previousState;
+  validateRecordedLead(previousState);
   const source = existingDocument ?? "";
   const existingBlock = findManagedBlock(source);
-  const previousState = options.previousState;
 
   if (existingBlock) {
     const currentBlockText = source.slice(existingBlock.start, existingBlock.end);
@@ -212,7 +213,7 @@ export function applyPreset(
       originalSha256: previousState
         ? previousState.originalSha256
         : sha256Text(deterministicCandidate(source, existingBlock)),
-      addedLead: previousState ? recordedLead(previousState, eol) : "",
+      addedLead: previousState ? convertEol(previousState.addedLead, eol) : "",
       blockSha256: blockFingerprint(replacement),
     };
 
@@ -244,6 +245,7 @@ export function removeManagedBlock(
   restore?: RestoreInfo,
   options: RemoveOptions = {},
 ): RemoveOutcome {
+  validateRecordedLead(restore);
   const block = findManagedBlock(currentDocument);
   if (!block) {
     return {
@@ -264,7 +266,7 @@ export function removeManagedBlock(
   }
 
   const eol = detectEol(currentDocument);
-  const lead = restore ? recordedLead(restore, eol) : "";
+  const lead = restore ? convertEol(restore.addedLead, eol) : "";
   let document: string;
   if (lead && currentDocument.endsWith(lead, block.start)) {
     const before = currentDocument.slice(0, block.start - lead.length);

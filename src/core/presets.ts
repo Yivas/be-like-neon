@@ -41,8 +41,10 @@ export const EXPERIMENTAL_WARNING =
 const PRESETS_DIR = path.resolve(fileURLToPath(new URL("../../presets/", import.meta.url)));
 
 const ENVELOPE_TAG_PATTERN = /be_like_neon/i;
-const HORIZONTAL_RULE_PATTERN = /(^|\n)[ \t]*---[ \t]*(\n|$)/;
+const HORIZONTAL_RULE_PATTERN =
+  /(^|\n)[ \t]{0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})(?=\n|$)/;
 const HEADING_PATTERN = /(^|\n)[ \t]*#{1,6}[ \t]+\S/;
+const SETEXT_HEADING_PATTERN = /(^|\n)[^\n]+\n[ \t]{0,3}(?:=+|-+)[ \t]*(?=\n|$)/;
 
 export function isMode(value: unknown): value is Mode {
   return value === "safe" || value === "experimental";
@@ -74,7 +76,7 @@ export function validatePresetBody(mode: Mode, text: string): string[] {
     errors.push("preset body must not contain a markdown horizontal rule");
   }
 
-  if (HEADING_PATTERN.test(text)) {
+  if (HEADING_PATTERN.test(text) || SETEXT_HEADING_PATTERN.test(text)) {
     errors.push("preset body must not contain markdown headings");
   }
 
