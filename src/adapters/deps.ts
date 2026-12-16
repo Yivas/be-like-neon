@@ -5,6 +5,7 @@ export interface AdapterDeps {
   home: string;
   env: NodeJS.ProcessEnv;
   stateFile: string;
+  ancestorCeiling: string | null;
 }
 
 export function defaultAdapterDeps(overrides: Partial<AdapterDeps> = {}): AdapterDeps {
@@ -13,5 +14,6 @@ export function defaultAdapterDeps(overrides: Partial<AdapterDeps> = {}): Adapte
     home: overrides.home ?? os.homedir(),
     env,
     stateFile: overrides.stateFile ?? defaultStateFile(env, overrides.home),
+    ancestorCeiling: overrides.ancestorCeiling ?? null,
   };
 }

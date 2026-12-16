@@ -48,6 +48,7 @@ function makeWorkspace(): {
     home,
     env: {},
     stateFile: path.join(root, "state.json"),
+    ancestorCeiling: root,
   });
   return { root, home, project, deps };
 }
@@ -70,6 +71,7 @@ test("detection recognizes harness-specific markers and stays false on empty hom
       home,
       env: {},
       stateFile: path.join(root, "state.json"),
+      ancestorCeiling: root,
     });
     for (const harness of HARNESSES) {
       const adapter = harness.create(emptyDeps);
@@ -534,3 +536,31 @@ for (const harness of HARNESSES) {
     }
   });
 }
+
+test("unrelated inaccessible records do not break other projects", async () => {
+  const { root, deps } = makeWorkspace();
+  try {
+    const projectA = path.join(root, "project-a");
+    const projectB = path.join(root, "project-b");
+    fs.mkdirSync(projectA, { recursive: true });
+    fs.mkdirSync(projectB, { recursive: true });
+    const codex = createCodexAdapter(deps);
+    const vibe = createMistralVibeAdapter(deps);
+    const optionsA = options(projectA, "project");
+    const optionsB = options(projectB, "project");
+    const installedA = await codex.install(optionsA);
+    assert.ok(installedA.target);
+    await vibe.install(optionsB);
+    fs.rmSync(projectA, { recursive: true, force: true });
+
+    const statusB = await vibe.status(optionsB);
+    assert.equal(statusB.installed, true);
+    assert.equal(statusB.mode, "safe");
+    const removedB = await vibe.uninstall(optionsB);
+    assert.equal(removedB.changed, true);
+    const statusAfter = await vibe.status(optionsB);
+    assert.equal(statusAfter.installed, false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

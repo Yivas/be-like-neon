@@ -50,12 +50,35 @@ function samePath(left: string, right: string): boolean {
   return left === right || realPathForCreation(left) === realPathForCreation(right);
 }
 
-function sameOwner(left: InstallOwner, right: InstallOwner): boolean {
-  return left.adapterId === right.adapterId && left.scope === right.scope && samePath(left.root, right.root);
+function tryRealPathForCreation(target: string): string | undefined {
+  try {
+    return realPathForCreation(target);
+  } catch {
+    return undefined;
+  }
 }
 
-function findOwnedRecord(records: InstallRecord[], owner: InstallOwner): InstallRecord | undefined {
-  return records.find(record => record.owners.some(entry => sameOwner(entry, owner)));
+function sameStoredPath(stored: string, activePath: string, activeRealPath: string): boolean {
+  if (stored === activePath) return true;
+  return tryRealPathForCreation(stored) === activeRealPath;
+}
+
+function sameOwner(left: InstallOwner, right: InstallOwner, rightRealRoot: string): boolean {
+  return (
+    left.adapterId === right.adapterId &&
+    left.scope === right.scope &&
+    sameStoredPath(left.root, right.root, rightRealRoot)
+  );
+}
+
+function findOwnedRecord(
+  records: InstallRecord[],
+  owner: InstallOwner,
+  realRoot: string,
+): InstallRecord | undefined {
+  return records.find((record) =>
+    record.owners.some((entry) => sameOwner(entry, owner, realRoot)),
+  );
 }
 
 export function ownerNames(owners: InstallOwner[]): string {
@@ -71,13 +94,17 @@ export function createTargetAccess(
 
   function resolve(options: AdapterOptions) {
     const root = scopeRoot(adapterId, options, deps);
+    const realRoot = realPathForCreation(root);
     const owner = { adapterId, scope: options.scope, root };
     const records = store.list();
-    const owned = findOwnedRecord(records, owner);
+    const owned = findOwnedRecord(records, owner, realRoot);
     const requested = path.resolve(resolveTarget(options));
     const candidate = owned?.target ?? requested;
     assertWithinRoot(root, candidate);
-    const matches = records.filter(entry => samePath(entry.target, candidate));
+    const realCandidate = realPathForCreation(candidate);
+    const matches = records.filter((entry) =>
+      sameStoredPath(entry.target, candidate, realCandidate),
+    );
     if (matches.length > 1) throw new Error(`Conflicting install records for ${candidate}.`);
     const record = matches[0];
     // Keep the original state key when another owner uses a different spelling.
@@ -87,7 +114,7 @@ export function createTargetAccess(
     const legacy = record?.owners.length === 1 && record.owners[0]?.adapterId === LEGACY_OWNER;
     const previousOwners = legacy ? [] : record?.owners ?? [];
     const owners = owned ? previousOwners : [...previousOwners, owner];
-    const remaining = previousOwners.filter(entry => !sameOwner(entry, owner));
+    const remaining = previousOwners.filter((entry) => !sameOwner(entry, owner, realRoot));
     return { owned, record, legacy, owners, remaining, freshTarget, target };
   }
 

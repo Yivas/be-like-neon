@@ -42,10 +42,16 @@ function hasClaudeMemory(directory: string, deps: AdapterDeps): boolean {
   }
 }
 
+function reachedCeiling(current: string, ceiling: string | undefined): boolean {
+  return ceiling !== undefined && path.resolve(current) === ceiling;
+}
+
 function hasClaudeMemoryInAncestors(directory: string, deps: AdapterDeps): boolean {
+  const ceiling = deps.ancestorCeiling ? path.resolve(deps.ancestorCeiling) : undefined;
   let current = path.dirname(directory);
   for (;;) {
     if (hasClaudeMemory(current, deps)) return true;
+    if (reachedCeiling(current, ceiling)) return false;
     const parent = path.dirname(current);
     if (parent === current) return false;
     current = parent;
@@ -63,10 +69,12 @@ function resolveProjectTarget(options: ScopeOptions, deps: AdapterDeps): string 
   const dotAgents = path.join(project, ".claude", "AGENTS.md");
   if (pathExists(dotAgents)) return dotAgents;
   const agentsFile = path.join(project, "AGENTS.md");
+  const ceiling = deps.ancestorCeiling ? path.resolve(deps.ancestorCeiling) : undefined;
   let current = project;
   for (;;) {
     if (pathExists(path.join(current, "AGENTS.md")) ||
         pathExists(path.join(current, ".claude", "AGENTS.md"))) return agentsFile;
+    if (reachedCeiling(current, ceiling)) return rootClaude;
     const parent = path.dirname(current);
     if (parent === current) return rootClaude;
     current = parent;

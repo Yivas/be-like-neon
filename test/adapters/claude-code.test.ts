@@ -13,7 +13,7 @@ function workspace() {
   const project = path.join(root, "project");
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(project, { recursive: true });
-  const deps = defaultAdapterDeps({ home, env: {}, stateFile: path.join(root, "state.json") });
+  const deps = defaultAdapterDeps({ home, env: {}, stateFile: path.join(root, "state.json"), ancestorCeiling: root });
   return { root, home, project, deps };
 }
 
