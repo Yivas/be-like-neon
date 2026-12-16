@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import type { AdapterContract, ModeOptions } from "../../src/core/adapter.ts";
 import { blockFingerprint, removeManagedBlock, renderManagedBlock, sha256Text } from "../../src/core/compose.ts";
 import { loadPreset, PresetError } from "../../src/core/presets.ts";
-import { createStateStore } from "../../src/core/state.ts";
+import { createStateStore, StateError } from "../../src/core/state.ts";
 import { ARTIFACT_HEADER, parseManagedArtifact } from "../../src/adapters/artifact.ts";
 import { createClaudeCodeAdapter } from "../../src/adapters/claude-code.ts";
 import { createCodexAdapter } from "../../src/adapters/codex-cli.ts";
@@ -157,6 +157,56 @@ test("owners on the same target are independent across scopes, including the sam
   assert.deepEqual(store.list(), []);
 });
 
+test("Codex and Vibe share one physical target across home spellings until the last uninstall", async t => {
+  const { root, home, deps } = makeWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const alias = path.join(root, "Home");
+  const global = options(fs.existsSync(alias) ? alias : home, "global");
+  const project = options(path.join(home, ".codex"), "project");
+  const codex = createCodexAdapter(deps);
+  const vibe = createMistralVibeAdapter(deps);
+  const store = createStateStore(deps.stateFile);
+  const { target } = await codex.install(global);
+  assert.ok(target);
+  const rules = fs.readFileSync(target, "utf8");
+  assert.equal(fs.realpathSync.native(target), fs.realpathSync.native(path.join(home, ".codex", "AGENTS.md")));
+  assert.equal((await codex.install(options(home, "global"))).changed, false);
+  assert.throws(() => vibe.uninstall(project), /owned by/);
+  await vibe.install(project);
+  assert.equal((await vibe.status(project)).effective, true);
+  assert.equal(store.list().length, 1);
+  assert.deepEqual(store.get(target)?.owners.map(owner => owner.adapterId), ["codex", "mistral-vibe"]);
+  await vibe.uninstall(project);
+  assert.equal(fs.readFileSync(target, "utf8"), rules);
+  assert.equal((await codex.status(global)).installed, true);
+  assert.deepEqual(store.get(target)?.owners.map(owner => owner.adapterId), ["codex"]);
+  await codex.uninstall(global);
+  assert.equal(fs.existsSync(target), false);
+  assert.deepEqual(store.list(), []);
+});
+
+test("invalid presetHash prevents Codex uninstall without changing rules or state", async t => {
+  const { root, project, deps } = makeWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createCodexAdapter(deps);
+  const opts = options(project, "project");
+  const { target } = await adapter.install(opts);
+  assert.ok(target);
+  const rules = fs.readFileSync(target, "utf8");
+  const store = createStateStore(deps.stateFile);
+  const record = store.get(target);
+  assert.ok(record);
+  const bad = { ...record, presetHash: "oops" };
+  assert.throws(() => store.set(bad), StateError);
+  assert.deepEqual(store.get(target), record);
+  const raw = JSON.stringify({ version: 2, records: { [target]: bad } });
+  fs.writeFileSync(deps.stateFile, raw);
+  assert.throws(() => store.get(target), StateError);
+  assert.throws(() => adapter.uninstall(opts), StateError);
+  assert.equal(fs.readFileSync(target, "utf8"), rules);
+  assert.equal(fs.readFileSync(deps.stateFile, "utf8"), raw);
+});
+
 test("concurrent processes retain both owners of a shared target until the last uninstall", async t => {
   const { root, project, deps } = makeWorkspace();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -282,6 +332,28 @@ for (const harness of HARNESSES) {
       assert.equal(fs.readFileSync(target, "utf8"), original);
       await adapter.uninstall(a);
     }
+  });
+
+  test(`security-regression: ${harness.id} rejects hard-linked targets across projects`, async t => {
+    const { root, project, deps } = makeWorkspace();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const adapter = harness.create(deps);
+    const a = options(project, "project");
+    const b = options(path.join(root, "other"), "project");
+    const { target } = await adapter.install(a);
+    const { target: link } = await adapter.install({ ...b, dryRun: true });
+    assert.ok(target && link);
+    const original = fs.readFileSync(target, "utf8");
+    const state = fs.readFileSync(deps.stateFile, "utf8");
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.linkSync(target, link);
+    assert.equal(fs.statSync(target).nlink, 2);
+    assert.throws(() => adapter.install({ ...b, mode: "experimental" }), /hard-linked/);
+    assert.throws(() => adapter.switchMode({ ...a, mode: "experimental", force: true }), /hard-linked/);
+    assert.throws(() => adapter.uninstall({ ...a, force: true }), /hard-linked/);
+    assert.equal(fs.readFileSync(target, "utf8"), original);
+    assert.equal(fs.readFileSync(link, "utf8"), original);
+    assert.equal(fs.readFileSync(deps.stateFile, "utf8"), state);
   });
 
   test(`security-regression: ${harness.id} rejects a linked directory outside its home`, async t => {

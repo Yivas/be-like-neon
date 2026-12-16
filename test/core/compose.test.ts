@@ -403,7 +403,7 @@ test("state store rejects malformed hashes and owners before reads or writes", (
   const owner = record.owners[0];
   assert.ok(owner);
   const invalid = [
-    ...["fileSha256", "blockSha256", "originalSha256"].flatMap(field =>
+    ...["fileSha256", "blockSha256", "originalSha256", "presetHash"].flatMap(field =>
       ["", "oops", "A".repeat(64), "a".repeat(63), "x".repeat(64)].map(hash => ({ ...record, [field]: hash }))),
     ...["", "   ", " test", "test "].map(adapterId => ({ ...record, owners: [{ ...owner, adapterId }] })),
     { ...record, owners: [] },

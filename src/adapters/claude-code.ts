@@ -26,16 +26,20 @@ function claudeConfigDir(options: ScopeOptions, deps: AdapterDeps): string {
 }
 
 function hasClaudeMemory(directory: string, deps: AdapterDeps): boolean {
-  const dotClaude = path.join(directory, ".claude", "CLAUDE.md");
-  const ignored = new Set([
-    path.resolve(path.join(claudeConfigDir({ scope: "global", directory: undefined }, deps), "CLAUDE.md")),
-    path.resolve(path.join(os.homedir(), ".claude", "CLAUDE.md")),
-  ]);
-  return (
-    pathExists(path.join(directory, "CLAUDE.md")) ||
-    pathExists(path.join(directory, "CLAUDE.local.md")) ||
-    (pathExists(dotClaude) && !ignored.has(path.resolve(dotClaude)))
-  );
+  if (pathExists(path.join(directory, "CLAUDE.md")) || pathExists(path.join(directory, "CLAUDE.local.md"))) {
+    return true;
+  }
+  const dotClaude = path.join(directory, ".claude");
+  if (!pathExists(path.join(dotClaude, "CLAUDE.md"))) return false;
+  const config = claudeConfigDir({ scope: "global", directory: undefined }, deps);
+  if (!path.relative(config, dotClaude) || !path.relative(os.homedir(), directory)) return false;
+  // TEMP can still be under the OS profile when HOME/USERPROFILE is overridden.
+  try {
+    return path.relative(os.userInfo().homedir, directory) !== "";
+  } catch {
+    // Accounts without an OS profile may only have an environment-provided home.
+    return true;
+  }
 }
 
 function hasClaudeMemoryInAncestors(directory: string, deps: AdapterDeps): boolean {

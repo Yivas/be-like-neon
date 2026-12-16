@@ -80,7 +80,7 @@ function isInstallRecord(value: unknown): value is InstallRecord {
     typeof record.target === "string" &&
     isMode(record.mode) &&
     typeof record.presetVersion === "string" &&
-    typeof record.presetHash === "string" &&
+    isHash(record.presetHash) &&
     validOwners(owners) &&
     isEol(record.eol) &&
     typeof record.fileExisted === "boolean" &&

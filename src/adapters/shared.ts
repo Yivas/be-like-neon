@@ -30,7 +30,7 @@ function realPathForCreation(target: string): string {
     if (parent === current) throw new Error(`Cannot resolve path ${target}.`);
     current = parent;
   }
-  return path.resolve(fs.realpathSync(current), path.relative(current, target));
+  return path.resolve(fs.realpathSync.native(current), path.relative(current, target));
 }
 
 function outside(root: string, target: string): boolean {
@@ -46,8 +46,12 @@ export function assertWithinRoot(root: string, target: string): void {
   }
 }
 
+function samePath(left: string, right: string): boolean {
+  return left === right || realPathForCreation(left) === realPathForCreation(right);
+}
+
 function sameOwner(left: InstallOwner, right: InstallOwner): boolean {
-  return left.adapterId === right.adapterId && left.scope === right.scope && left.root === right.root;
+  return left.adapterId === right.adapterId && left.scope === right.scope && samePath(left.root, right.root);
 }
 
 function findOwnedRecord(records: InstallRecord[], owner: InstallOwner): InstallRecord | undefined {
@@ -70,10 +74,16 @@ export function createTargetAccess(
     const owner = { adapterId, scope: options.scope, root };
     const records = store.list();
     const owned = findOwnedRecord(records, owner);
-    const freshTarget = path.resolve(resolveTarget(options));
-    const target = owned?.target ?? freshTarget;
-    assertWithinRoot(root, target);
-    const record = owned ?? records.find(entry => entry.target === target);
+    const requested = path.resolve(resolveTarget(options));
+    const candidate = owned?.target ?? requested;
+    assertWithinRoot(root, candidate);
+    const matches = records.filter(entry => samePath(entry.target, candidate));
+    if (matches.length > 1) throw new Error(`Conflicting install records for ${candidate}.`);
+    const record = matches[0];
+    // Keep the original state key when another owner uses a different spelling.
+    const target = record?.target ?? candidate;
+    if (target !== candidate) assertWithinRoot(root, target);
+    const freshTarget = samePath(requested, target) ? target : requested;
     const legacy = record?.owners.length === 1 && record.owners[0]?.adapterId === LEGACY_OWNER;
     const previousOwners = legacy ? [] : record?.owners ?? [];
     const owners = owned ? previousOwners : [...previousOwners, owner];
@@ -82,7 +92,12 @@ export function createTargetAccess(
   }
 
   function mutate(options: AdapterOptions, action: (access: TargetAccess) => AdapterOperationResult) {
-    const run = () => action(resolve(options));
+    const run = () => {
+      const access = resolve(options);
+      const stat = fs.statSync(access.target, { throwIfNoEntry: false });
+      if (stat && stat.nlink > 1) throw new Error(`Refusing hard-linked target ${access.target}.`);
+      return action(access);
+    };
     return options.dryRun ? run() : store.withLock(run);
   }
 

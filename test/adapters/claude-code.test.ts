@@ -109,6 +109,23 @@ test("claude-code prefers .claude/AGENTS.md and keeps inherited AGENTS rules act
   assert.equal((await adapter.install({ ...opts, dryRun: true })).target, path.join(project, "CLAUDE.md"));
 });
 
+test("claude-code distinguishes global memory from inherited project .claude rules", async t => {
+  const { root, home, deps } = workspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const parent = path.join(home, "workspace");
+  const project = path.join(parent, "child");
+  fs.mkdirSync(project, { recursive: true });
+  fs.mkdirSync(path.join(home, ".claude"));
+  fs.writeFileSync(path.join(home, ".claude", "CLAUDE.md"), "Global memory");
+  fs.mkdirSync(path.join(parent, ".claude"));
+  fs.writeFileSync(path.join(parent, ".claude", "AGENTS.md"), "Inherited rules");
+  const adapter = createClaudeCodeAdapter(deps);
+  const preview = { ...options(project, "project"), dryRun: true };
+  assert.equal((await adapter.install(preview)).target, path.join(project, "AGENTS.md"));
+  fs.writeFileSync(path.join(parent, ".claude", "CLAUDE.md"), "Project memory");
+  assert.equal((await adapter.install(preview)).target, path.join(project, "CLAUDE.md"));
+});
+
 test("claude-code keeps the recorded target when a higher-priority file appears", async (t) => {
   const { root, project, deps } = workspace();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
