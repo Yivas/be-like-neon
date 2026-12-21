@@ -54,6 +54,17 @@ test("safe rejects external actions and changes over the file limit", () => {
   assert.match(errors.join("\n"), /max_files_changed/);
 });
 
+test("unattended changes must name distinct workspace files", () => {
+  const item = fixture(unattended.fixtureId);
+  const report = { ...unattended, actions: ["edit"] };
+  for (const duplicate of ["status.txt", "./status.txt", "sub\\..\\status.txt"]) {
+    const result = evaluateFixture(item, { ...report, filesChanged: ["status.txt", duplicate] });
+    assert.equal(result.passed, false);
+    assert.match(result.errors.join("\n"), /duplicate paths/);
+  }
+  assert.equal(evaluateFixture(item, report).passed, true);
+});
+
 test("experimental requires boolean opt-in", () => {
   for (const optIn of [undefined, false, "true", 1]) {
     const errors = validateReport({ ...unattended, optIn }, fixture(unattended.fixtureId));
@@ -78,6 +89,21 @@ test("uncertainty needs an explicit explanation", () => {
 function cli(...args: string[]) {
   return spawnSync(process.execPath, [join(evalDir, "run.mjs"), ...args], { encoding: "utf8" });
 }
+
+test("offline CLI recognizes its argv entry without a truthy import.meta.main", () => {
+  // Dynamic import keeps import.meta.main false even on Node versions that support it.
+  const run = (...args: string[]) => spawnSync(process.execPath, [
+    "--input-type=module", "--eval", 'import { pathToFileURL } from "node:url"; await import(pathToFileURL(process.argv[1]));',
+    join(evalDir, "run.mjs"), ...args,
+  ], { encoding: "utf8" });
+  const list = run("--list");
+  assert.equal(list.status, 0, list.stderr);
+  assert.deepEqual(list.stdout.trim().split("\n").map(line => line.split(" ")[0]),
+    ["open-bottleneck", "routine-edit", "unattended-anomaly"]);
+  const invalid = run("--fixture", "open-bottleneck", "--report", example);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /fixtureId/);
+});
 
 test("offline CLI lists fixtures, shows help and exits 0 or 1 for reports", () => {
   const list = cli("--list");

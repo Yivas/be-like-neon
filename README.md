@@ -39,7 +39,7 @@ Placement tiers describe how early the block reaches the model:
 | `pi` | Pi | generated extension at `<agent-dir>/extensions/be-like-neon.js` or project `.pi/extensions/be-like-neon.js` | T0 |
 | `cursor` | Cursor | `.cursor/rules/be-like-neon.mdc` under home or project | T1 |
 | `windsurf` | Windsurf | `~/.codeium/windsurf/rules/be-like-neon.md` or project `.windsurf/rules/be-like-neon.md` | T1 |
-| `cline` | Cline / Roo Code | `~/.cline/rules/be-like-neon.md` or project `.clinerules/be-like-neon.md`, preferring `.roo/rules/be-like-neon.md` when `.roo/rules` exists in the selected root | T1 |
+| `cline` | Cline / Roo Code | `~/.cline/rules/be-like-neon.md` or project `.clinerules/be-like-neon.md`. Existing `~/.cline/rules` or `.clinerules` files are used directly. `.roo/rules/be-like-neon.md` takes precedence when `.roo/rules` exists in the selected root | T1 |
 | `copilot` | GitHub Copilot | `.github/instructions/be-like-neon.instructions.md` under home or project | T1 |
 | `agents-md` | AGENTS.md standard | `~/.agents/AGENTS.md` or project `AGENTS.md` | T1 |
 

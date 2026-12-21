@@ -239,6 +239,30 @@ test("doctor, CLI and default registry use the injected home for state", withTem
   assert.equal(status.target, target);
 }));
 
+test("automatic project switches and uninstall use only the owner of a new AGENTS.md", withTempDir(async home => {
+  const project = path.join(home, "project");
+  fs.mkdirSync(project);
+  fs.mkdirSync(path.join(home, ".codex"));
+  const target = path.join(project, "AGENTS.md");
+  const run = async (action: string, ...args: string[]) => {
+    const registry = createDefaultRegistry({ home, env: {}, ancestorCeiling: home });
+    const capture = createRuntime(registry, project);
+    const code = await runCli([action, "--scope", "project", ...args], capture.runtime);
+    assert.equal(code, 0, capture.stderr());
+    assert.ok(capture.stdout().startsWith(`${action} codex: changed`));
+    assert.doesNotMatch(capture.stdout(), /agents-md/);
+  };
+  await run("install");
+  const mode = () => findManagedBlock(fs.readFileSync(target, "utf8"))?.mode;
+  assert.equal(mode(), "safe");
+  await run("switch", "--mode", "experimental", "--accept-experimental-risk");
+  assert.equal(mode(), "experimental");
+  await run("switch", "--mode", "safe");
+  assert.equal(mode(), "safe");
+  await run("uninstall");
+  assert.equal(fs.existsSync(target), false);
+}));
+
 test("shared AGENTS status and bulk uninstall select only current owners", withTempDir(async dir => {
   const target = path.join(dir, "AGENTS.md");
   fs.writeFileSync(target, "Original rules");

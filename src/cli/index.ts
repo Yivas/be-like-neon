@@ -251,6 +251,18 @@ async function selectAdapters(context: RunContext): Promise<AdapterContract[]> {
   }
 
   const all = context.registry.list();
+  if (context.parsed.command === "switch" || context.parsed.command === "uninstall") {
+    const options = adapterOptions(context);
+    const installed: AdapterContract[] = [];
+    for (const adapter of all) {
+      if ((await adapter.status(options)).installed) installed.push(adapter);
+    }
+    if (installed.length === 0 && context.parsed.command === "switch") {
+      throw new CliUsageError("No installed harnesses to switch in this scope.");
+    }
+    return installed;
+  }
+
   if (all.length === 0) {
     throw new CliUsageError("No harness adapters are registered in this build.");
   }
@@ -400,26 +412,10 @@ async function handleDoctor(context: RunContext): Promise<number> {
 }
 
 async function handleUninstall(context: RunContext): Promise<number> {
-  let adapters: AdapterContract[];
-  if (context.parsed.harness !== undefined) {
-    const adapter = context.registry.get(context.parsed.harness);
-    if (!adapter) {
-      throw new CliUsageError(
-        `Unknown harness "${context.parsed.harness}". Available: ${availableIds(context.registry)}.`,
-      );
-    }
-    adapters = [adapter];
-  } else {
-    const options = adapterOptions(context);
-    adapters = [];
-    for (const adapter of context.registry.list()) {
-      const status = await adapter.status(options);
-      if (status.installed) adapters.push(adapter);
-    }
-    if (adapters.length === 0) {
-      context.writeStdout("Nothing to uninstall.\n");
-      return 0;
-    }
+  const adapters = await selectAdapters(context);
+  if (adapters.length === 0) {
+    context.writeStdout("Nothing to uninstall.\n");
+    return 0;
   }
 
   const options = adapterOptions(context);

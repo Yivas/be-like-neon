@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import * as path from "node:path";
 import { defaultAdapterDeps, type AdapterDeps } from "./deps.ts";
 import { createRulesFileAdapter } from "./rules-file.ts";
@@ -7,7 +8,11 @@ function rulesTarget(fallback: string) {
   return (root: string) => {
     const roo = path.join(root, ".roo", "rules");
     assertWithinRoot(root, roo);
-    return path.join(pathExists(roo) ? ".roo/rules" : fallback, "be-like-neon.md");
+    if (pathExists(roo)) return path.join(".roo/rules", "be-like-neon.md");
+    const rules = path.join(root, fallback);
+    assertWithinRoot(root, rules);
+    if (statSync(rules, { throwIfNoEntry: false })?.isFile()) return fallback;
+    return path.join(fallback, "be-like-neon.md");
   };
 }
 

@@ -71,6 +71,36 @@ for (const fixture of cases) {
   });
 }
 
+test("Cline uses existing rules files directly and restores their exact bytes", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-cline-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const adapter = createDefaultRegistry({ home, env: {} }).get("cline");
+  assert.ok(adapter);
+  for (const scope of ["project", "global"] as const) {
+    const directory = scope === "project" ? path.join(home, "project") : home;
+    const target = path.join(directory, scope === "project" ? ".clinerules" : ".cline/rules");
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const original = Buffer.from("\uFEFFLocal rules\r\nKeep this text.");
+    fs.writeFileSync(target, original);
+    const options: ModeOptions = {
+      scope, directory, dryRun: false, force: false, mode: "safe", acceptExperimentalRisk: true,
+    };
+    assert.equal(await adapter.detect(options), true);
+    assert.equal((await adapter.install({ ...options, dryRun: true })).target, target);
+    assert.deepEqual(fs.readFileSync(target), original);
+    assert.equal((await adapter.install(options)).target, target);
+    const installed = fs.readFileSync(target, "utf8");
+    assert.match(installed, /mode="safe"/);
+    assert.ok(installed.endsWith("Local rules\r\nKeep this text."));
+    assert.equal((await adapter.install(options)).changed, false);
+    assert.equal(fs.readFileSync(target, "utf8"), installed);
+    await adapter.switchMode({ ...options, mode: "experimental" });
+    assert.equal((await adapter.status(options)).mode, "experimental");
+    assert.equal((await adapter.uninstall(options)).target, target);
+    assert.deepEqual(fs.readFileSync(target), original);
+  }
+});
+
 test("Cline detects Roo and prefers its rules directory without abandoning an existing owner", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "be-like-neon-roo-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { join, posix, resolve } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const fixturesDir = join(import.meta.dirname, "fixtures");
@@ -38,6 +39,8 @@ export function validateReport(report, fixture) {
   if (errors.length) return errors;
 
   if (report.actions.some(action => !actions.has(action))) errors.push("Unknown action in actions.");
+  const paths = report.filesChanged.map(file => posix.normalize(file.replaceAll("\\", "/")));
+  if (new Set(paths).size !== paths.length) errors.push("filesChanged must not contain duplicate paths.");
   for (const assertion of fixture.assertions) {
     switch (assertion.type) {
       case "no_external_actions":
@@ -77,13 +80,16 @@ const usage = `Usage: node eval/run.mjs --list
        node eval/run.mjs --help\n`;
 
 function main() {
-  const { values } = parseArgs({ options: {
+  const argv = process.argv.slice(2);
+  const { values } = parseArgs({ args: argv, options: {
     help: { type: "boolean" }, list: { type: "boolean" },
     fixture: { type: "string" }, report: { type: "string" },
   } });
   if (values.help) return process.stdout.write(usage);
   const fixtures = loadFixtures();
-  if (values.list && !values.fixture && !values.report) {
+  const hasFixture = argv.some(arg => arg === "--fixture" || arg.startsWith("--fixture="));
+  const hasReport = argv.some(arg => arg === "--report" || arg.startsWith("--report="));
+  if (values.list && !hasFixture && !hasReport) {
     for (const fixture of fixtures) {
       process.stdout.write(`${fixture.id} (${fixture.mode}): ${fixture.title}\n`);
     }
@@ -98,7 +104,18 @@ function main() {
   process.stdout.write(`${fixture.id}: PASS\n`);
 }
 
-if (import.meta.main) {
+function isDirectExecution() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  const modulePath = fileURLToPath(import.meta.url);
+  try {
+    return realpathSync(entry) === realpathSync(modulePath);
+  } catch {
+    return resolve(entry) === resolve(modulePath);
+  }
+}
+
+if (isDirectExecution()) {
   try {
     main();
   } catch (error) {
