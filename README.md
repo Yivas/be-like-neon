@@ -2,7 +2,11 @@
 
 A harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit `safe` and `experimental` modes.
 
+[![npm version](https://img.shields.io/npm/v/be-like-neon)](https://www.npmjs.com/package/be-like-neon) [![CI](https://github.com/Yivas/be-like-neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yivas/be-like-neon/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/github/license/Yivas/be-like-neon)](https://github.com/Yivas/be-like-neon/blob/main/LICENSE)
+
 **Status:** The repository includes the core, presets, CLI, 11 adapters and an offline evaluation harness. The adapters are fixture-tested, not verified against every live harness version. Version `0.1.0` is the first release. Install with `npm install -g be-like-neon`, then run `be-like-neon --help`.
+
+[Docs](https://github.com/Yivas/be-like-neon/blob/main/USAGE.md) · [Harnesses](https://github.com/Yivas/be-like-neon/blob/main/HARNESSES.md) · [Releases](https://github.com/Yivas/be-like-neon/releases) · [Contributing](https://github.com/Yivas/be-like-neon/blob/main/CONTRIBUTING.md) · [Security](https://github.com/Yivas/be-like-neon/blob/main/SECURITY.md)
 
 ## What it does
 
