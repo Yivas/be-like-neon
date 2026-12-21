@@ -1,8 +1,12 @@
-# be-like-neon
+<h1 align="center">be-like-neon</h1>
 
-A harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit `safe` and `experimental` modes.
+<p align="center">A harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit safe and experimental modes.</p>
 
-[![npm version](https://img.shields.io/npm/v/be-like-neon)](https://www.npmjs.com/package/be-like-neon) [![CI](https://github.com/Yivas/be-like-neon/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yivas/be-like-neon/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/github/license/Yivas/be-like-neon)](https://github.com/Yivas/be-like-neon/blob/main/LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/be-like-neon"><img src="https://img.shields.io/npm/v/be-like-neon" alt="Published npm version"></a>
+  <a href="https://github.com/Yivas/be-like-neon/actions/workflows/ci.yml"><img src="https://github.com/Yivas/be-like-neon/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
+  <a href="https://github.com/Yivas/be-like-neon/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Yivas/be-like-neon" alt="MIT license"></a>
+</p>
 
 **Status:** The repository includes the core, presets, CLI, 11 adapters and an offline evaluation harness. The adapters are fixture-tested, not verified against every live harness version. Version `0.1.0` is the first release. Install with `npm install -g be-like-neon`, then run `be-like-neon --help`.
 
@@ -32,16 +36,14 @@ The managed block is wrapped in `<be_like_neon mode="safe" v="1">` and is placed
 
 See [HARNESSES.md](https://github.com/Yivas/be-like-neon/blob/main/HARNESSES.md) for the adapter list, default targets and tiers.
 
-## Usage
-
-Install from npm and see the available commands:
+## Quick start
 
 ```bash
 npm install -g be-like-neon
 be-like-neon --help
 ```
 
-See [USAGE.md](https://github.com/Yivas/be-like-neon/blob/main/USAGE.md) for `install`, `switch`, `status`, `doctor`, `uninstall`, `export`, scope directories and dry-run examples.
+The command prints `Usage: be-like-neon <command> [options]` and lists install, switch, status, doctor, uninstall and export. See [USAGE.md](https://github.com/Yivas/be-like-neon/blob/main/USAGE.md) for scope directories and dry-run examples.
 
 ## Safety and limitations
 
