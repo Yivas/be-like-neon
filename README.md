@@ -11,8 +11,8 @@ A harness-agnostic behavioral layer and CLI that brings Neon-like working habits
 It focuses on four habits:
 
 - Owning the real outcome instead of ticking off literal instructions when primary evidence contradicts the premise.
-- Keeping edits to existing code strictly surgical while applying real engineering craft and ground-truth verification on open-ended bottlenecks.
-- Reporting facts separately from inference in a direct, human voice.
+- Confirming success from returned results, verifying what was actually checked and plainly disclosing real gaps.
+- Following required prerequisites and order without expanding scope.
 - Preserving user control and keeping work within scope instead of treating ambiguous approval as permission to expand.
 
 The managed block is wrapped in `<be_like_neon mode="safe" v="1">` and is placed at the earliest non-hijacking position the harness supports. Installs are idempotent, preserve your content, track their local manifest and uninstall back to the original bytes when nothing else changed.
