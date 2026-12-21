@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Remove credentials, tokens, personal paths, private logs, prompts and real configuration files before submitting.
+        Remove credentials, tokens, personal paths, private logs, prompts and real configuration files before submitting. Report security vulnerabilities through https://github.com/Yivas/be-like-neon/security/advisories/new instead of a public issue.
   - type: textarea
     id: problem
     attributes:
@@ -30,3 +30,10 @@ body:
       label: Contribution
       options:
         - label: I can help with tests or documentation for this request.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed credentials, tokens, personal paths, private logs, prompts and real configuration files.
+          required: true

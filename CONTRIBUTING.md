@@ -2,7 +2,7 @@
 
 be-like-neon accepts bug reports and pull requests through GitHub Issues and Pull Requests. Report security vulnerabilities through the private channel in [SECURITY.md](SECURITY.md), not in a public issue.
 
-Use Node.js 24 to match CI. Install the locked dependencies and run the checks from the repository root:
+Use Node.js 22.18 or newer to match the package engine. CI runs the checks on Node.js 24. Install the locked dependencies and run the checks from the repository root:
 
 ```bash
 npm ci

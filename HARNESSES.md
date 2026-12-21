@@ -3,7 +3,7 @@
 `be-like-neon` supports 11 adapters. Placement tiers describe how early the managed block reaches the model:
 
 - **T0:** prepended to the harness system prompt by an owned plugin or extension. Hook behavior is covered by synthetic tests in this repository. Live payload capture is not yet verified for each harness release.
-- **T1:** prepended to the rules file selected by the adapter, after a BOM and leading YAML frontmatter when present. File placement does not guarantee that every editor version or configuration loads the rules, and an existing installation keeps its recorded target if a higher-priority file appears later.
+- **T1:** prepended to the rules file selected by the adapter, after a BOM and leading YAML frontmatter when present.
 
 | Adapter id | Harness | Default targets | Tier |
 | :--- | :--- | :--- | :--- |
@@ -20,3 +20,13 @@
 | `agents-md` | AGENTS.md standard | `~/.agents/AGENTS.md` or project `AGENTS.md` | T1 |
 
 `GEMINI.md` is shared by Gemini CLI and Antigravity, so the `gemini-cli` adapter covers both without a duplicate block.
+
+## Limitations
+
+- File placement does not guarantee that every editor version or configuration loads the rules. An existing installation keeps its recorded target if a higher-priority file appears later.
+- Existing Pi or OpenCode extension ordering can place another extension before this block. Provider preambles are outside the harness control surface.
+- The adapters never replace built-in prompts or singleton user settings such as `GEMINI_SYSTEM_MD`, `experimental_instructions_file`, `system_prompt_id` or Claude output styles.
+- Gemini CLI can be configured to load a custom context filename. The adapter targets the default `GEMINI.md`.
+- Codex respects `project_doc_max_bytes`, so very large rule files can truncate appended guidance.
+- Mistral Vibe only loads project rules in trusted folders.
+- Pi project extensions load after project trust is granted.

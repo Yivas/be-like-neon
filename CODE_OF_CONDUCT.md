@@ -20,6 +20,6 @@ This code applies to issues, pull requests, discussions and other project spaces
 
 ## Reporting and enforcement
 
-Report conduct incidents privately through [GitHub private vulnerability reporting](https://github.com/Yivas/be-like-neon/security/advisories/new) or contact [@Yivas](https://github.com/Yivas) on GitHub. Do not include credentials or private data in a report.
+For harassment or abuse on GitHub, use GitHub's report abuse flow on the relevant content or profile. For incidents in project spaces, contact [@Yivas](https://github.com/Yivas) on GitHub to request a private channel without posting incident details publicly. Do not include credentials or private data in a report.
 
 Maintainers review reports and may edit or remove comments, close issues or pull requests, or restrict participation. Enforcement decisions consider context and repeated behavior. No service level agreement or confidentiality beyond what the platform provides is promised.

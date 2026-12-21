@@ -14,5 +14,3 @@
 
 ### Changed
 - Aligned both presets around shorter behavioral instructions and explicit priority rules
-
-License: [MIT](LICENSE).

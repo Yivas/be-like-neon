@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> Do not include credentials, tokens, personal paths, private logs, prompts, real configuration files or real agent conversations. Report security vulnerabilities through the [private vulnerability reporting](https://github.com/Yivas/be-like-neon/security/advisories/new) channel instead of a public pull request.
+
 ## Summary
 
 Describe the change and the expected behavior.
