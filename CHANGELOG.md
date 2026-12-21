@@ -2,9 +2,14 @@
 
 ## Unreleased
 
-- Added Cursor, Windsurf, Cline / Roo Code, GitHub Copilot and AGENTS.md adapters, bringing the total to 11.
-- Aligned the opt-in experimental preset with the shorter safe instructions and retained unattended workspace limits and reversible run notes.
-- Added three synthetic offline evaluations. Run `node eval/run.mjs --list` to see them.
-- Added CI checks on Linux, Windows and macOS with Node.js 24.
+## 0.1.0 - 2026-12-21
+
+### Added
+- Added a harness-agnostic core and CLI with safe and experimental modes
+- Added adapters for 11 CLI, IDE and AGENTS.md harness targets
+- Added an offline evaluation harness with synthetic fixtures
+
+### Changed
+- Aligned both presets around shorter behavioral instructions and explicit priority rules
 
 License: [MIT](LICENSE).

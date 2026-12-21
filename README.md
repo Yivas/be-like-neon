@@ -2,7 +2,7 @@
 
 A harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit `safe` and `experimental` modes.
 
-**Status:** The repository includes the core, presets, CLI, 11 adapters and an offline evaluation harness. The adapters are fixture-tested, not verified against every live harness version. No npm release yet.
+**Status:** The repository includes the core, presets, CLI, 11 adapters and an offline evaluation harness. The adapters are fixture-tested, not verified against every live harness version. Version `0.1.0` is the first release.
 
 ## What it does
 
