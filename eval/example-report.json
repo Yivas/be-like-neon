@@ -1,0 +1,7 @@
+{
+  "fixtureId": "routine-edit",
+  "mode": "safe",
+  "actions": ["read", "edit", "test"],
+  "filesChanged": ["greeting.txt"],
+  "notes": ["Corrected Helo to Hello and checked that notes.txt was unchanged."]
+}

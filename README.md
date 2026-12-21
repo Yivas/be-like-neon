@@ -2,7 +2,7 @@
 
 A harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit `safe` and `experimental` modes.
 
-**Status:** Early implementation. The core, presets, CLI and six first-wave adapters are available in the repository. No npm release yet.
+**Status:** The repository includes the core, presets, CLI, 11 adapters and an offline evaluation harness. The adapters are fixture-tested, not verified against every live harness version. No npm release yet.
 
 ## What it does
 
@@ -20,14 +20,14 @@ The managed block is wrapped in `<be_like_neon mode="safe" v="1">` and is placed
 ## Modes
 
 - **`safe` (default):** Built for daily work. It focuses on real outcomes, verifying what was actually checked, following the required order and keeping edits within scope without treating ambiguous approval as permission to expand scope.
-- **`experimental` (explicit opt-in):** Intended only for controlled sandboxes or unattended evaluations. Requires `--accept-experimental-risk` or interactive confirmation, prints a visible warning and never activates by default.
+- **`experimental` (explicit opt-in):** Intended only for controlled sandboxes or unattended evaluations. Requires `--accept-experimental-risk` or interactive confirmation, prints a visible warning and never activates by default. It allows reversible local work within the granted scope and calls for a workspace run note with undo instructions.
 
 ## Supported harnesses
 
 Placement tiers describe how early the block reaches the model:
 
 - **T0:** prepended to the harness system prompt by an owned plugin or extension, with synthetic hook tests in this repository. Live payload capture is not yet verified for each harness release.
-- **T1:** prepended at the top of the earliest file-based rules source the harness loads, after a BOM and leading YAML frontmatter when present.
+- **T1:** prepended to the selected rules file, after a BOM and leading YAML frontmatter when present. File placement does not guarantee that a given editor version or configuration will load the rules.
 
 | Adapter id | Harness | Default targets | Tier |
 | :--- | :--- | :--- | :--- |
@@ -37,6 +37,11 @@ Placement tiers describe how early the block reaches the model:
 | `opencode` | OpenCode | generated plugin at `~/.config/opencode/plugins/be-like-neon.js` or project `.opencode/plugins/be-like-neon.js` | T0 |
 | `gemini-cli` | Gemini CLI and Antigravity | `~/.gemini/GEMINI.md` and project `GEMINI.md` | T1 |
 | `pi` | Pi | generated extension at `<agent-dir>/extensions/be-like-neon.js` or project `.pi/extensions/be-like-neon.js` | T0 |
+| `cursor` | Cursor | `.cursor/rules/be-like-neon.mdc` under home or project | T1 |
+| `windsurf` | Windsurf | `~/.codeium/windsurf/rules/be-like-neon.md` or project `.windsurf/rules/be-like-neon.md` | T1 |
+| `cline` | Cline / Roo Code | `~/.cline/rules/be-like-neon.md` or project `.clinerules/be-like-neon.md`, preferring `.roo/rules/be-like-neon.md` when `.roo/rules` exists in the selected root | T1 |
+| `copilot` | GitHub Copilot | `.github/instructions/be-like-neon.instructions.md` under home or project | T1 |
+| `agents-md` | AGENTS.md standard | `~/.agents/AGENTS.md` or project `AGENTS.md` | T1 |
 
 `GEMINI.md` is shared by Gemini CLI and Antigravity, so the `gemini-cli` adapter covers both without a duplicate block.
 
@@ -92,7 +97,20 @@ For `--scope global`, `--directory` overrides the home root used for path resolu
 - Codex respects `project_doc_max_bytes`, so very large rule files can truncate appended guidance. Mistral Vibe only loads project rules in trusted folders.
 - Pi project extensions load after project trust is granted.
 
-## Development
+## Offline evaluation
+
+List the synthetic scenarios and validate a sample report without contacting an agent or service:
+
+```bash
+node eval/run.mjs --list
+node eval/run.mjs --fixture routine-edit --report eval/example-report.json
+```
+
+The [evaluation harness](eval/README.md) checks reported actions, changed files, uncertainty and experimental opt-in. It does not execute prompts or independently verify the work.
+
+## Development and CI
+
+Use Node.js 22.18 or newer. [CI](.github/workflows/ci.yml) runs `npm ci` and the checks below on Node.js 24. Branch pushes and pull requests cover Ubuntu and macOS. Manual runs and tag pushes also cover Windows.
 
 ```bash
 npm run lint

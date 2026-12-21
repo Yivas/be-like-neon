@@ -10,6 +10,7 @@ import { blockFingerprint, removeManagedBlock, renderManagedBlock, sha256Text } 
 import { loadPreset, PresetError } from "../../src/core/presets.ts";
 import { createStateStore, StateError } from "../../src/core/state.ts";
 import { ARTIFACT_HEADER, parseManagedArtifact } from "../../src/adapters/artifact.ts";
+import { createAgentsMdAdapter, createClineAdapter, createCopilotAdapter, createCursorAdapter, createWindsurfAdapter } from "../../src/index.ts";
 import { createClaudeCodeAdapter } from "../../src/adapters/claude-code.ts";
 import { createCodexAdapter } from "../../src/adapters/codex-cli.ts";
 import { createGeminiCliAdapter } from "../../src/adapters/gemini-cli.ts";
@@ -31,6 +32,11 @@ const HARNESSES: HarnessCase[] = [
   { id: "opencode", create: createOpenCodeAdapter, artifact: true },
   { id: "gemini-cli", create: createGeminiCliAdapter, artifact: false },
   { id: "pi", create: createPiAdapter, artifact: true },
+  { id: "cursor", create: createCursorAdapter, artifact: false },
+  { id: "windsurf", create: createWindsurfAdapter, artifact: false },
+  { id: "cline", create: createClineAdapter, artifact: false },
+  { id: "copilot", create: createCopilotAdapter, artifact: false },
+  { id: "agents-md", create: createAgentsMdAdapter, artifact: false },
 ];
 
 function makeWorkspace(): {
@@ -94,6 +100,11 @@ test("detection recognizes harness-specific markers and stays false on empty hom
       path.join(home, ".config", "opencode"),
       path.join(home, ".gemini"),
       path.join(home, ".pi", "agent"),
+      path.join(home, ".cursor"),
+      path.join(home, ".codeium", "windsurf"),
+      path.join(home, ".cline"),
+      path.join(home, ".github"),
+      path.join(home, ".agents"),
     ];
     for (const marker of globalMarkers) fs.mkdirSync(marker, { recursive: true });
     for (const harness of HARNESSES) {
@@ -111,6 +122,11 @@ test("detection recognizes harness-specific markers and stays false on empty hom
       path.join(project, ".opencode"),
       path.join(project, "GEMINI.md"),
       path.join(project, ".pi"),
+      path.join(project, ".cursor"),
+      path.join(project, ".windsurf"),
+      path.join(project, ".clinerules"),
+      path.join(project, ".github"),
+      path.join(project, "AGENTS.md"),
     ];
     for (const marker of projectMarkers) {
       if (path.extname(marker)) fs.writeFileSync(marker, "# rules\n", "utf-8");
