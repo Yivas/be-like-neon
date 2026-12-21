@@ -3,7 +3,7 @@
 `be-like-neon` supports 11 adapters. Placement tiers describe how early the managed block reaches the model:
 
 - **T0:** prepended to the harness system prompt by an owned plugin or extension. Hook behavior is covered by synthetic tests in this repository. Live payload capture is not yet verified for each harness release.
-- **T1:** prepended to the earliest rules file the harness loads, after a BOM and leading YAML frontmatter when present. File placement does not guarantee that every editor version or configuration loads the rules.
+- **T1:** prepended to the rules file selected by the adapter, after a BOM and leading YAML frontmatter when present. File placement does not guarantee that every editor version or configuration loads the rules, and an existing installation keeps its recorded target if a higher-priority file appears later.
 
 | Adapter id | Harness | Default targets | Tier |
 | :--- | :--- | :--- | :--- |

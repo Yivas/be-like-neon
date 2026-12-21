@@ -24,7 +24,7 @@ The managed block is wrapped in `<be_like_neon mode="safe" v="1">` and is placed
 
 ## Supported harnesses
 
-`be-like-neon` supports 11 adapters across CLI, TUI, IDE and `AGENTS.md` targets. Placement tiers describe how early the managed block reaches the model. T0 prepends through an owned plugin or extension with synthetic hook tests. T1 prepends to the earliest rules file after any BOM and leading YAML frontmatter.
+`be-like-neon` supports 11 adapters across CLI, TUI, IDE and `AGENTS.md` targets. Placement tiers describe how early the managed block reaches the model. T0 prepends through an owned plugin or extension with synthetic hook tests. T1 prepends to the rules file selected by the adapter, after any BOM and leading YAML frontmatter. File placement does not guarantee that every editor version or configuration loads the rules.
 
 See [HARNESSES.md](https://github.com/Yivas/be-like-neon/blob/main/HARNESSES.md) for the adapter list, default targets and tiers.
 
@@ -75,4 +75,4 @@ npm test
 
 Contributing, security, conduct and changes live in [CONTRIBUTING.md](https://github.com/Yivas/be-like-neon/blob/main/CONTRIBUTING.md), [SECURITY.md](https://github.com/Yivas/be-like-neon/blob/main/SECURITY.md), [CODE_OF_CONDUCT.md](https://github.com/Yivas/be-like-neon/blob/main/CODE_OF_CONDUCT.md) and [CHANGELOG.md](https://github.com/Yivas/be-like-neon/blob/main/CHANGELOG.md).
 
-License: [MIT](LICENSE).
+License: [MIT](https://github.com/Yivas/be-like-neon/blob/main/LICENSE).
