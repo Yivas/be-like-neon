@@ -13,13 +13,13 @@ It focuses on four habits:
 - Owning the real outcome instead of ticking off literal instructions when primary evidence contradicts the premise.
 - Keeping edits to existing code strictly surgical while applying real engineering craft and ground-truth verification on open-ended bottlenecks.
 - Reporting facts separately from inference in a direct, human voice.
-- Holding strict approval boundaries for existing work, deletions and external actions.
+- Preserving user control and keeping work within scope instead of treating ambiguous approval as permission to expand.
 
 The managed block is wrapped in `<be_like_neon mode="safe" v="1">` and is placed at the earliest non-hijacking position the harness supports. Installs are idempotent, preserve your content, track their local manifest and uninstall back to the original bytes when nothing else changed.
 
 ## Modes
 
-- **`safe` (default):** Built for daily work. Reading and read-only checks stay safe, while modifying existing work, deleting data or taking external actions always require explicit user approval.
+- **`safe` (default):** Built for daily work. It focuses on real outcomes, verifying what was actually checked, following the required order and keeping edits within scope without treating ambiguous approval as permission to expand scope.
 - **`experimental` (explicit opt-in):** Intended only for controlled sandboxes or unattended evaluations. Requires `--accept-experimental-risk` or interactive confirmation, prints a visible warning and never activates by default.
 
 ## Supported harnesses

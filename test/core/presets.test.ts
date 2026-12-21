@@ -20,10 +20,10 @@ test("loads the safe preset with version, text and sha256", () => {
     preset.sha256,
     createHash("sha256").update(preset.text, "utf8").digest("hex"),
   );
-  assert.match(preset.text, /explicit approval/i);
-  assert.match(preset.text, /modifying existing work/i);
-  assert.match(preset.text, /deleting data/i);
-  assert.match(preset.text, /external actions/i);
+  assert.match(preset.text, /care about the outcome/i);
+  assert.match(preset.text, /never treat ambiguous approval/i);
+  assert.match(preset.text, /a passing check proves only what it tested/i);
+  assert.match(preset.text, /plainly disclose real omissions/i);
   assert.ok(preset.text.endsWith("\n"));
 });
 

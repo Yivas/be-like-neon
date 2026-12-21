@@ -90,10 +90,10 @@ export function validatePresetBody(mode: Mode, text: string): string[] {
 
   if (mode === "safe") {
     const requiredPhrases = [
-      "explicit approval",
-      "modifying existing work",
-      "deleting data",
-      "external actions",
+      "care about the outcome",
+      "never treat ambiguous approval",
+      "a passing check proves only what it tested",
+      "plainly disclose real omissions",
     ];
     for (const phrase of requiredPhrases) {
       if (!text.toLowerCase().includes(phrase)) {

@@ -507,7 +507,10 @@ for (const harness of HARNESSES) {
       assert.equal(fs.readFileSync(target, "utf-8"), contentBeforeDryRun);
       assert.equal(fs.readFileSync(deps.stateFile, "utf-8"), stateBeforeDryRun);
 
-      const edited = contentBeforeDryRun.replace("explicit approval", "implicit approval");
+      const edited = contentBeforeDryRun.replace(
+        "A passing check proves only what it tested",
+        "A passing check proves everything",
+      );
       assert.notEqual(edited, contentBeforeDryRun);
       fs.writeFileSync(target, edited, "utf-8");
       assert.equal((await adapter.status(base)).modified, true);

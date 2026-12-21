@@ -44,7 +44,7 @@ test("prepends a managed block to a new document and reports restore metadata", 
   assert.equal(block.start, 0);
   assert.equal(block.mode, "safe");
   assert.equal(block.version, "1");
-  assert.match(block.body, /explicit approval/i);
+  assert.match(block.body, /a passing check proves only what it tested/i);
 
   assert.equal(outcome.restore.fileExisted, false);
   assert.equal(outcome.restore.originalSha256, null);
@@ -292,7 +292,10 @@ test("uninstall without local state uses deterministic removal", () => {
 
 test("refuses to remove or overwrite a manually edited block without force", () => {
   const installed = applyPreset("# rules\n", safe);
-  const edited = installed.document.replace("explicit approval", "implicit approval");
+  const edited = installed.document.replace(
+    "A passing check proves only what it tested",
+    "A passing check proves everything",
+  );
   assert.notEqual(edited, installed.document);
 
   assert.throws(
