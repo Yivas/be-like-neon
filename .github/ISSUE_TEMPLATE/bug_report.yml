@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a reproducible bug in be-like-neon
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include credentials, tokens, personal paths, private logs, prompts or real configuration files.
+        Report security vulnerabilities through https://github.com/Yivas/be-like-neon/security/advisories/new instead of a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host platform
+      description: Operating system and version
+      placeholder: Windows 11, macOS 15, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: Harness and adapter
+      placeholder: Claude Code with claude-code adapter, or CLI usage
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: 24.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Use temporary directories and synthetic files
+      placeholder: Provide the smallest command sequence that reproduces the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed credentials, tokens, personal paths, private logs, prompts and real configuration files.
+          required: true

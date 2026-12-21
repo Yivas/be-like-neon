@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a focused capability or adapter improvement
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove credentials, tokens, personal paths, private logs, prompts and real configuration files before submitting.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: Describe the concrete workflow or limitation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Explain the expected behavior and public contract.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I can help with tests or documentation for this request.

@@ -40,7 +40,7 @@ function outside(root: string, target: string): boolean {
 
 export function assertWithinRoot(root: string, target: string): void {
   const realRoot = realPathForCreation(root);
-  if (outside(root, target) || outside(realRoot, realPathForCreation(path.dirname(target))) ||
+  if (outside(realRoot, realPathForCreation(path.dirname(target))) ||
       outside(realRoot, realPathForCreation(target))) {
     throw new Error(`Refusing target ${target} outside authorized root ${root}.`);
   }

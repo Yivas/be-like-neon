@@ -2,6 +2,14 @@
   "name": "be-like-neon",
   "version": "0.1.0",
   "description": "Harness-agnostic behavioral layer and CLI that brings Neon-like working habits to AI coding agents, with explicit safe and experimental modes.",
+  "homepage": "https://github.com/Yivas/be-like-neon#readme",
+  "bugs": {
+    "url": "https://github.com/Yivas/be-like-neon/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Yivas/be-like-neon.git"
+  },
   "type": "module",
   "license": "MIT",
   "bin": {

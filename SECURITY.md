@@ -1,9 +1,23 @@
 # Security policy
 
-Report suspected vulnerabilities privately to the maintainers using GitHub private vulnerability reporting when available. Do not post exploit details, credentials, personal paths or real agent conversations in public issues.
+## Supported versions
 
-Include the affected revision, OS, Node.js version, adapter, scope and a minimal reproduction with synthetic files. Preview changes in a temporary project with `node dist/cli/index.js install --harness cursor --scope project --dry-run` after `npm ci` and `npm run build`.
+| Version | Supported |
+| :--- | :--- |
+| 0.1.x | Yes |
 
-Presets guide behavior, they do not enforce permissions. Use an isolated workspace with no sensitive credentials for experimental runs. Review generated files before trusting plugins or extensions.
+## Scope and limitations
 
-This project is distributed under the [MIT License](LICENSE).
+Presets guide model behavior. They do not enforce permissions, sandbox commands or verify their own output. Adapters modify rules files and generated extension or plugin files inside the selected root. Review those files before trusting them and use an isolated workspace without sensitive credentials for experimental runs.
+
+The project has no telemetry and needs no network connection or API key for normal CLI operation or the offline evaluation harness.
+
+## Reporting a vulnerability
+
+Report suspected vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/Yivas/be-like-neon/security/advisories/new). Do not post exploit details, credentials, personal paths or real agent conversations in public issues.
+
+Include the affected revision, operating system, Node.js version, adapter, scope, expected and observed behavior, a minimal reproduction with synthetic files and any known impact or workaround.
+
+Remove credentials, tokens, personal paths, private logs, prompts, real configuration files and real agent conversations before sending. Redact sensitive values.
+
+Maintainers review reports as availability permits. No service level agreement, bounty, CVE assignment or embargo is promised.
