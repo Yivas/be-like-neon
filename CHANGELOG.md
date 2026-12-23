@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-23
+
 ### Fixed
 - Fixed root containment checks on case-insensitive filesystems
 
